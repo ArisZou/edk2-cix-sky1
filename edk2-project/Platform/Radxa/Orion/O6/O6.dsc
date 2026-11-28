@@ -201,8 +201,6 @@
       gEfiShellPkgTokenSpaceGuid.PcdShellFileOperationSize|0x200000
   }
 !endif
-  # The open flash tool (not in the FD; build.py copies it next to the image)
-  Platform/CIX/Sky1/Application/FlashUpdate/FlashUpdate.inf
   Platform/CIX/Sky1/Drivers/DtbUpdateDxeSi/DtbUpdateDxe.inf
 !if $(ACPI_ENABLE) == TRUE
   Platform/Radxa/Orion/O6/Drivers/AcpiPlatfomTables/AcpiPlatfomTables.inf {

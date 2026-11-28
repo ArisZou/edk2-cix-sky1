@@ -5,6 +5,7 @@
 #
 #   ./build.sh --list
 #   ./build.sh orion-o6 ms-r1
+#   ./build.sh --flash-tool          (FlashUpdate.efi only)
 #   ./build.sh --all --image opi6plus=~/Downloads/OPI6PLUS_BIOS_1.4_General.bin \
 #                    --image opi6=~/Downloads/opi6_bios_image_20261019.img
 #

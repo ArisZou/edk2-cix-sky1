@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+# The build container (docker/Dockerfile), cached per runner architecture.
+# Used by build-board.yml and build-flash-tool.yml after the checkout.
+
+name: Build container
+description: Build or restore the edk2-cix build container
+
+runs:
+  using: composite
+  steps:
+    - name: Container tag
+      id: tag
+      shell: bash
+      run: echo "tag=$(sha256sum docker/Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+    - uses: docker/setup-buildx-action@v4
+
+    - name: Build container
+      uses: docker/build-push-action@v7
+      with:
+        context: docker
+        load: true
+        tags: edk2-cix-build:${{ steps.tag.outputs.tag }}
+        cache-from: type=gha,scope=edk2-cix-build-${{ runner.arch }}
+        cache-to: type=gha,mode=max,scope=edk2-cix-build-${{ runner.arch }}

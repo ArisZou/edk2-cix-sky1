@@ -147,7 +147,10 @@ BSD) and the driver are CIX's open code.
 ## Left out
 
 * **The UART set-up** of CIX's builds (see the faults below). The open
-  tool touches no hardware; the console is the firmware's.
+  tool touches no hardware; the console is the firmware's. For that it is
+  built from its own [FlashUpdate.dsc](FlashUpdate.dsc): a board's DSC
+  would link the board's `BaseDebugLibSerialPort`, which programs the
+  console UART from its constructor.
 * **`FirmwareGetVersion`.** v1.04 calls it to get the flash's header
   offset, and the bootloader versions it returns are never shown. v1.05
   dropped it. This tool reads the header itself.

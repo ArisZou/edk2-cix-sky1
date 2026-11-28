@@ -12,9 +12,20 @@ tool does not: whether the board could still boot the image, and whether
 CIX's driver can take it at all. After it writes, it reads the flash back.
 A failure is reported as a failure.
 
-Every board build puts it next to the image: `output/<board>/<target>/FlashUpdate.efi`,
-`dist/FlashUpdate.efi`, and the `--extras` zip. The same source serves
-every board.
+One binary serves every board. It is built once, from its own
+[FlashUpdate.dsc](FlashUpdate.dsc) rather than inside a board's DSC: there
+it would link the board's `BaseDebugLibSerialPort`, whose constructor
+programs the board's console UART when the tool loads (the fault of CIX's
+tool listed in [differences.md](differences.md)), at an address that
+differs per board. Its libraries are those of
+[Test/FlashUpdateTest.dsc](Test/FlashUpdateTest.dsc); built into the same
+output directory, the two give the same bytes.
+
+`./build.sh --flash-tool` builds only the tool, into `dist/FlashUpdate.efi`.
+Every board build builds it too and puts it next to the image
+(`output/<board>/<target>/FlashUpdate.efi`) and in the `--extras` zip. CI
+uploads it once per run as the artifact `FlashUpdate`, and a release
+carries it next to the boards' images.
 
 ## Use
 

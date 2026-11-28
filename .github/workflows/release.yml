@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
-# Manually triggered release: builds every board and publishes the firmware
-# archives as a GitHub release.
+# Manually triggered release: builds every board and FlashUpdate.efi (once)
+# and publishes them as a GitHub release.
 
 name: Release
 
@@ -66,8 +66,14 @@ jobs:
       target: ${{ inputs.target }}
       runner: ${{ inputs.runner }}
 
+  flash-tool:
+    uses: ./.github/workflows/build-flash-tool.yml
+    with:
+      target: ${{ inputs.target }}
+      runner: ${{ inputs.runner }}
+
   release:
-    needs: build
+    needs: [build, flash-tool]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -78,10 +84,14 @@ jobs:
           pattern: firmware-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: FlashUpdate
+          path: dist
       - name: Checksums and notes
         run: |
           cd dist
-          sha256sum *.bin > SHA256SUMS
+          sha256sum *.bin FlashUpdate.efi > SHA256SUMS
           {
             echo "UEFI firmware ${{ inputs.version }} built from ${GITHUB_SHA::12} (CIX 2026Q3 BSP, ACPI boot)."
             echo
@@ -92,9 +102,12 @@ jobs:
               name=$(sed -n 's/^name: *//p' "../boards/$board.yaml")
               echo "| $name | \`$f\` | \`$(sha256sum "$f" | cut -c1-16)…\` |"
             done
+            echo "| every board | \`FlashUpdate.efi\` | \`$(sha256sum FlashUpdate.efi | cut -c1-16)…\` |"
             echo
-            echo "Each file is the complete 8 MiB SPI flash image (padded with 0xFF)."
-            echo "Flashing it resets the UEFI settings. None of these images has been"
+            echo "Each \`.bin\` is the complete 8 MiB SPI flash image (padded with 0xFF)."
+            echo "\`FlashUpdate.efi\` is the open flash tool for the UEFI shell, one build for"
+            echo "every board: \`FlashUpdate.efi -dump backup.bin\`, then \`FlashUpdate.efi -f <board>_<version>.bin\`."
+            echo "Flashing an image resets the UEFI settings. None of these images has been"
             echo "boot-tested by CI; see README.md for the validation status."
           } > ../notes.md
       - name: Publish
@@ -104,6 +117,6 @@ jobs:
           flags=()
           [ "${{ inputs.prerelease }}" = "true" ] && flags+=(--prerelease)
           [ "${{ inputs.draft }}" = "true" ] && flags+=(--draft)
-          gh release create "${{ inputs.version }}" dist/*.bin dist/SHA256SUMS \
+          gh release create "${{ inputs.version }}" dist/*.bin dist/FlashUpdate.efi dist/SHA256SUMS \
             --target "$GITHUB_SHA" --title "edk2-cix ${{ inputs.version }}" \
             --notes-file notes.md "${flags[@]}"
