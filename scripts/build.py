@@ -100,21 +100,50 @@ def edk2_build(cfg, target, version, date, commit, jobs, log_path):
         "EDK2_NON_OSI_COMMIT_HASH": git("rev-parse", "--short=12", "HEAD", cwd=ROOT / "edk2-non-osi"),
     }
     defines.update({k: str(v) for k, v in (cfg.get("defines") or {}).items()})
-    args = ["build", "-a", "AARCH64", "-t", "GCC5", "-b", target, "-p", cfg["dsc"], "-n", str(jobs)]
+    run_edk2_build(env, cfg["board"], cfg["dsc"], target, defines, jobs, log_path)
+    fd = ROOT / "Build" / cfg["build_dir"] / f"{target}_GCC5/FV/SKY1_BL33_UEFI.fd"
+    if not fd.exists():
+        die(f"{fd} was not produced")
+    return fd
+
+
+def run_edk2_build(env, what, dsc, target, defines, jobs, log_path):
+    args = ["build", "-a", "AARCH64", "-t", "GCC5", "-b", target, "-p", dsc, "-n", str(jobs)]
     for k, v in defines.items():
         args += ["-D", f"{k}={v}"]
     script = f'source edk2/edksetup.sh --reconfig >/dev/null && exec {" ".join(map(shell_quote, args))}'
-    log(f"{cfg['board']}: building {cfg['dsc']} ({target})")
+    log(f"{what}: building {dsc} ({target})")
     with open(log_path, "w") as lf:
         rc = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, stdout=lf, stderr=subprocess.STDOUT).returncode
     if rc != 0:
         tail = Path(log_path).read_text(errors="replace").splitlines()[-40:]
         sys.stderr.write("\n".join(tail) + "\n")
-        die(f"{cfg['board']}: EDK2 build failed, see {log_path}")
-    fd = ROOT / "Build" / cfg["build_dir"] / f"{target}_GCC5/FV/SKY1_BL33_UEFI.fd"
-    if not fd.exists():
-        die(f"{fd} was not produced")
-    return fd
+        die(f"{what}: EDK2 build failed, see {log_path}")
+
+
+FLASH_TOOL_DSC = "Platform/CIX/Sky1/Application/FlashUpdate/FlashUpdate.dsc"
+
+
+def build_flash_tool(target, jobs):
+    """The open FlashUpdate.efi (edk2-project/Platform/CIX/Sky1/Application/
+    FlashUpdate), built once from its own DSC: one binary for every board,
+    with no board library that touches hardware.  Copied to dist/."""
+    env = build_env()
+    ensure_basetools(env)
+    (ROOT / "Conf").mkdir(exist_ok=True)
+    outdir = ROOT / "output" / "FlashUpdate" / target
+    shutil.rmtree(outdir, ignore_errors=True)
+    outdir.mkdir(parents=True)
+    run_edk2_build(env, "FlashUpdate", FLASH_TOOL_DSC, target, {}, jobs, outdir / "build.log")
+    tool = ROOT / "Build/FlashUpdate" / f"{target}_GCC5/AARCH64/FlashUpdate.efi"
+    if not tool.exists():
+        die(f"{tool} was not produced")
+    shutil.copyfile(tool, outdir / "FlashUpdate.efi")
+    dist = ROOT / "dist"
+    dist.mkdir(exist_ok=True)
+    shutil.copyfile(tool, dist / "FlashUpdate.efi")
+    log(f"FlashUpdate: dist/FlashUpdate.efi {sha256(tool)}")
+    return tool
 
 
 def shell_quote(s):
@@ -339,7 +368,7 @@ def check_nv_store(cfg, layout):
 
 def write_manifest(cfg, outdir, target, version, date, layout, capsules=()):
     files = {}
-    for f in ("cix_flash_all.bin", "cix_flash_ota.bin", "SKY1_BL33_UEFI.fd", *capsules):
+    for f in ("cix_flash_all.bin", "cix_flash_ota.bin", "SKY1_BL33_UEFI.fd", "FlashUpdate.efi", *capsules):
         p = outdir / f
         files[f] = {"size": p.stat().st_size, "sha256": sha256(p)}
     staged = {p.name: sha256(p) for p in sorted((outdir / "pr/Firmwares").iterdir()) if p.is_file()}
@@ -375,13 +404,17 @@ Files
   cix_flash_all.bin   complete SPI NOR image, unpadded (wipes UEFI settings)
   cix_flash_ota.bin   BL33/UEFI-only update image
   SKY1_BL33_UEFI.fd   raw UEFI firmware device (for debugging)
+  FlashUpdate.efi     the flash tool, built here from source (options as CIX's)
   *.cap               signed UEFI capsules (boards with capsule update only)
   manifest.json       versions, hashes and flash layout of this build
   SHA256SUMS
 
 Flashing
   From the UEFI shell of the running firmware:
+      FS0:\\> FlashUpdate.efi -dump backup.bin
       FS0:\\> FlashUpdate.efi -f cix_flash_all.bin
+  FlashUpdate refuses an image whose bootloader1 is signed with other keys
+  than the board's (it would not boot); -i shows what is on the flash.
   or write cix_flash_all.bin with an external SPI programmer (1.8 V flash).
   Keep a known-good image and a way to recover (programmer) at hand.
 
@@ -427,7 +460,7 @@ def make_extras(cfg, outdir, manifest, repo):
     sums = "".join(f"{v['sha256']}  {k}\n" for k, v in manifest["outputs"].items() if not k.endswith("_" + manifest["version"] + ".bin"))
     zpath = dist / f"{stem}_extras.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in ("cix_flash_all.bin", "cix_flash_ota.bin", "SKY1_BL33_UEFI.fd", "manifest.json"):
+        for f in ("cix_flash_all.bin", "cix_flash_ota.bin", "SKY1_BL33_UEFI.fd", "FlashUpdate.efi", "manifest.json"):
             z.write(outdir / f, f"{stem}/{f}")
         for f in sorted(outdir.glob("*.cap")):
             z.write(f, f"{stem}/{f.name}")
@@ -448,6 +481,8 @@ def main():
     ap.add_argument("--image", action="append", default=[], metavar="KEY=PATH|URL",
                     help="vendor firmware image, passed to fetch-blobs.py")
     ap.add_argument("--skip-prepare", action="store_true")
+    ap.add_argument("--flash-tool", action="store_true",
+                    help="build only FlashUpdate.efi (dist/FlashUpdate.efi), no board")
     ap.add_argument("--extras", action="store_true",
                     help="also pack OTA image, capsules, FD and manifest into dist/extras/")
     a = ap.parse_args()
@@ -458,13 +493,18 @@ def main():
             print(f"{k:12} {v['name']}")
         return
     names = list(all_boards) if a.all else a.boards
-    if not names:
-        ap.error("name at least one board, or use --all / --list")
+    if a.flash_tool and names:
+        ap.error("--flash-tool builds the tool alone; name no board")
+    if not names and not a.flash_tool:
+        ap.error("name at least one board, or use --all / --list / --flash-tool")
     for n in names:
         board(n)
 
     if not a.skip_prepare:
         run([sys.executable, str(ROOT / "scripts/prepare.py")])
+    if a.flash_tool:
+        build_flash_tool(a.target, a.jobs)
+        return
     fetch = [sys.executable, str(ROOT / "scripts/fetch-blobs.py"), *names]
     for i in a.image:
         fetch += ["--image", i]
@@ -474,12 +514,14 @@ def main():
     date = source_date()
     commit = git("rev-parse", "--short=12", "HEAD")
     repo = os.environ.get("GITHUB_REPOSITORY", "edk2-cix/edk2-cix")
+    tool = build_flash_tool(a.target, a.jobs)
     for n in names:
         cfg = board(n)
         outdir = ROOT / "output" / n / a.target
         shutil.rmtree(outdir, ignore_errors=True)
         outdir.mkdir(parents=True)
         fd = edk2_build(cfg, a.target, version, date, commit, a.jobs, outdir / "build.log")
+        shutil.copyfile(tool, outdir / "FlashUpdate.efi")
         package(cfg, fd, outdir)
         layout = check_layout(cfg, outdir)
         capsules = make_capsules(cfg, outdir)

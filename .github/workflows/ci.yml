@@ -51,3 +51,7 @@ jobs:
     with:
       board: ${{ matrix.board }}
       version: ci-${{ github.run_number }}
+
+  flash-tool:
+    needs: checks
+    uses: ./.github/workflows/build-flash-tool.yml

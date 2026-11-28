@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+# Reusable job: build the open FlashUpdate.efi once (its own DSC, the same
+# binary for every board) and upload it as the artifact "FlashUpdate".
+
+name: Build FlashUpdate
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: RELEASE
+      runner:
+        type: string
+        default: avrea-ubuntu-24.04-arm-8-vcpu
+
+jobs:
+  build:
+    name: FlashUpdate
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: ./.github/actions/build-container
+
+      - name: Build
+        run: ./build.sh --flash-tool --target "${{ inputs.target }}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: FlashUpdate
+          path: dist/FlashUpdate.efi
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: log-FlashUpdate
+          path: output/FlashUpdate/*/build.log
+          if-no-files-found: ignore
