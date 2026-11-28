@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+# Ensure the build container (docker/Dockerfile) for the target runner
+# architecture exists in GHCR, building and pushing it once when missing.
+
+name: Build container
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        default: avrea-ubuntu-24.04-arm-8-vcpu
+      force:
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner architecture to build and publish"
+        type: choice
+        options: [avrea-ubuntu-24.04-arm-8-vcpu, ubuntu-24.04-arm, ubuntu-24.04]
+        default: avrea-ubuntu-24.04-arm-8-vcpu
+      force:
+        description: "Rebuild even if the image tag already exists in GHCR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      exists: ${{ steps.inspect.outputs.exists }}
+      image: ${{ steps.inspect.outputs.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: docker
+
+      - name: Check GHCR image
+        id: inspect
+        env:
+          RUNNER: ${{ inputs.runner }}
+          REPO: ${{ github.repository }}
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(sha256sum docker/Dockerfile | cut -c1-12)"
+          case "$RUNNER" in
+            *arm*|*aarch64*) arch=arm64 ;;
+            *) arch=amd64 ;;
+          esac
+          repo_lower="$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+          image="ghcr.io/${repo_lower}/build:${tag}-${arch}"
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+
+          if docker manifest inspect "$image" >/dev/null 2>&1; then
+            echo "Found public image ${image}"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$GHCR_TOKEN" ]; then
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin >/dev/null 2>&1 || true
+            if docker manifest inspect "$image" >/dev/null 2>&1; then
+              echo "Found image ${image}"
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo "Image ${image} not found in GHCR"
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    if: >-
+      (needs.check.outputs.exists != 'true' || inputs.force) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ inputs.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: docker
+
+      - name: Build and push container
+        env:
+          IMAGE: ${{ needs.check.outputs.image }}
+          REPO: ${{ github.repository }}
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${REPO}" \
+            --label "org.opencontainers.image.description=Build container for edk2-cix" \
+            -t "$IMAGE" \
+            docker
+          docker push "$IMAGE"

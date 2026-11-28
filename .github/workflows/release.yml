@@ -36,6 +36,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   matrix:
@@ -53,8 +54,16 @@ jobs:
           fi
           echo "boards=$(printf '%s\n' $boards | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
 
+  container:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-container.yml
+    with:
+      runner: ${{ inputs.runner }}
+
   build:
-    needs: matrix
+    needs: [matrix, container]
     strategy:
       fail-fast: false
       matrix:
@@ -67,6 +76,7 @@ jobs:
       runner: ${{ inputs.runner }}
 
   flash-tool:
+    needs: [container]
     uses: ./.github/workflows/build-flash-tool.yml
     with:
       target: ${{ inputs.target }}

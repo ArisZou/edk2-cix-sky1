@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   checks:
@@ -41,8 +42,14 @@ jobs:
             git -C edk2-platforms apply --whitespace=nowarn "../$p"
           done
 
+  container:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-container.yml
+
   build:
-    needs: checks
+    needs: [checks, container]
     strategy:
       fail-fast: false
       matrix:
@@ -53,5 +60,5 @@ jobs:
       version: ci-${{ github.run_number }}
 
   flash-tool:
-    needs: checks
+    needs: [checks, container]
     uses: ./.github/workflows/build-flash-tool.yml

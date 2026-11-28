@@ -1,26 +1,47 @@
 # SPDX-License-Identifier: BSD-2-Clause-Patent
 #
-# The build container (docker/Dockerfile), cached per runner architecture.
-# Used by build-board.yml and build-flash-tool.yml after the checkout.
+# Pull the prebuilt container (docker/Dockerfile) from GHCR for this runner's
+# architecture and tag it as edk2-cix-build:<hash> for ./build.sh, falling back
+# to a local docker build when the tag is not published yet (e.g. fork PRs that
+# modify docker/Dockerfile).
 
 name: Build container
-description: Build or restore the edk2-cix build container
+description: Pull or build the edk2-cix build container
 
 runs:
   using: composite
   steps:
-    - name: Container tag
-      id: tag
+    - name: Pull or build container
       shell: bash
-      run: echo "tag=$(sha256sum docker/Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      env:
+        REPO: ${{ github.repository }}
+        RUNNER_ARCH: ${{ runner.arch }}
+        GHCR_ACTOR: ${{ github.actor }}
+        GHCR_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        tag="$(sha256sum docker/Dockerfile | cut -c1-12)"
+        case "$RUNNER_ARCH" in
+          ARM64) arch=arm64 ;;
+          X64)   arch=amd64 ;;
+          *)     echo "unsupported runner architecture: $RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        repo_lower="$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+        remote="ghcr.io/${repo_lower}/build:${tag}-${arch}"
+        local_tag="edk2-cix-build:${tag}"
 
-    - uses: docker/setup-buildx-action@v4
+        if docker pull "$remote"; then
+          docker tag "$remote" "$local_tag"
+          exit 0
+        fi
 
-    - name: Build container
-      uses: docker/build-push-action@v7
-      with:
-        context: docker
-        load: true
-        tags: edk2-cix-build:${{ steps.tag.outputs.tag }}
-        cache-from: type=gha,scope=edk2-cix-build-${{ runner.arch }}
-        cache-to: type=gha,mode=max,scope=edk2-cix-build-${{ runner.arch }}
+        if [ -n "${GHCR_TOKEN:-}" ]; then
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin >/dev/null 2>&1 || true
+          if docker pull "$remote"; then
+            docker tag "$remote" "$local_tag"
+            exit 0
+          fi
+        fi
+
+        echo "Prebuilt image ${remote} unavailable; building ${local_tag} locally"
+        docker build -t "$local_tag" docker
