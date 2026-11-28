@@ -145,8 +145,14 @@ form; the container then uses the x86_64 toolchain and CIX tools.
 `<board>_<version>.bin` is the whole 8 MiB flash. Writing it resets the UEFI
 settings (the firmware re-initialises its variable store on first boot).
 
-* From a UEFI shell: `FlashUpdate.efi -f orion-o6_2026Q3.bin` (CIX tool from
-  `edk2-non-osi/Platform/CIX/Sky1/FlashTool`, also shipped by the vendors).
+* From a UEFI shell, with the open `FlashUpdate.efi` the build puts in
+  `dist/` ([edk2-project/Platform/CIX/Sky1/Application/FlashUpdate](edk2-project/Platform/CIX/Sky1/Application/FlashUpdate/README.md)):
+  `FlashUpdate.efi -dump backup.bin`, then `FlashUpdate.efi -f orion-o6_2026Q3.bin`.
+  It takes the options of CIX's tool, writes through the same driver, and
+  refuses an image signed for another chain (which would not boot). CIX's
+  v1.04, the one on the vendors' USB kits, crashes in the middle of `-f` on
+  firmware built here ([differences](edk2-project/Platform/CIX/Sky1/Application/FlashUpdate/differences.md#faults-of-the-vendors-tool-that-the-open-one-does-not-have));
+  with the vendors' own firmware it was not tried.
 * With an SPI programmer: the flash is 1.8 V; write the file at offset 0
   (e.g. `flashrom -p ch341a_spi -w orion-o6_2026Q3.bin`).
 
@@ -164,6 +170,7 @@ docker/Dockerfile            build container
 edk2, edk2-platforms,        CIX 2026Q3 submodules
 edk2-non-osi
 edk2-project/Platform/       board packages
+edk2-project/.../FlashUpdate the open flash tool (UEFI shell), built with every board
 manifests/                   pins, vendor image and blob hashes, import provenance
 vendor/orangepi/             Orange Pi blobs extracted from the vendor images
 patches/<release>/            patch queues per CIX release, applied by scripts/prepare.py
