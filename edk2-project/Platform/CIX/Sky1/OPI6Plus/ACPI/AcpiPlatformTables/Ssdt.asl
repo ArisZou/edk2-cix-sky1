@@ -53,7 +53,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
             {
                 Name (_HID, "RTL5682")  // _HID: Hardware ID
                 Name (_UID, Zero)  // _UID: Unique ID
-                Name (_STA, 0x0B)  // _STA: Status
+                Name (_STA, Zero)  // _STA: Status
                 Name (_CRS, ResourceTemplate ()  // _CRS: Current Resource Settings
                 {
                     GpioInt (Edge, ActiveBoth, SharedAndWake, PullNone, 0x0000,
@@ -1251,6 +1251,8 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
                     Return (Zero)
                 }
+
+                Return (Zero)
             }
         }
 
