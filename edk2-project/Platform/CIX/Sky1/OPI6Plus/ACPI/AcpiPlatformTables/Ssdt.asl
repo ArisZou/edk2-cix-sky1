@@ -2650,14 +2650,22 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 Package (0x05) { 0x00, 0xFFFFFFFF, 0x0000, 0xFFFFFFFF, 0xFFFFFFFF }
             })
 
+            Name (MFDY, 0xFE)
             Name (LDTY, 0x19)
 
             Method (_FSL, 1, Serialized)
             {
-                Local0 = Arg0
-                If ((Local0 < 0x19))
+                If (((MFDY >= One) && (MFDY <= 0x64)))
                 {
-                    Local0 = 0x19
+                    Local0 = MFDY
+                }
+                Else
+                {
+                    Local0 = Arg0
+                    If ((Local0 < 0x19))
+                    {
+                        Local0 = 0x19
+                    }
                 }
 
                 If ((\_SB.EC0.SFPW (Local0, Zero, Zero) == Zero))
@@ -2675,6 +2683,10 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
             Method (_FST, 0, Serialized)
             {
+                If (((MFDY >= One) && (MFDY <= 0x64)))
+                {
+                    LDTY = MFDY
+                }
                 // Poll EC to keep health check active, but report commanded LDTY
                 // so 1% EC PWM rounding (25% -> 24%) cannot trap step_wise at 24 -> 25.
                 \_SB.EC0.GFPW (Zero, Zero)

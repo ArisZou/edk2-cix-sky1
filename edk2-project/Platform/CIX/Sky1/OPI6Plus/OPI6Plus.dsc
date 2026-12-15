@@ -155,7 +155,7 @@
   GpioTableLib|Platform/CIX/Sky1/OPI6Plus/Library/GpioTableLib/GpioTableLib.inf
   PlatformConfigParamsHookLib|Platform/CIX/Sky1/Library/PlatformConfigParamsHookLib/PlatformConfigParamsHookLib.inf
   ConfigParamsHookLib|Platform/CIX/Sky1/Library/ConfigParamsHookLib/ConfigParamsHookLib.inf
-  PlatformEnvHookLib|Platform/CIX/Sky1/Merak/Library/PlatformEnvHookLib/PlatformEnvHookLib.inf
+  PlatformEnvHookLib|Platform/CIX/Sky1/OPI6Plus/Library/PlatformEnvHookLib/PlatformEnvHookLib.inf
   RealTimeClockLib|Platform/CIX/Sky1/Library/Ra8900ceRealTimeClockLib/Ra8900ceRealTimeClockLib.inf
 
   PlatformBootHookLib|Platform/CIX/Sky1/Merak/Library/PlatformBootHookLib/PlatformBootHookLib.inf

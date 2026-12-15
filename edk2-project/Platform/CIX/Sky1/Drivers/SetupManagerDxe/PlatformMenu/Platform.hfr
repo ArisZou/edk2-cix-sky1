@@ -106,6 +106,17 @@ endif;
         option text = STRING_TOKEN(STR_AUTO_MODE), value = 0, flags = RESET_REQUIRED;
         option text = STRING_TOKEN(STR_PERF_MODE), value = 1, flags = RESET_REQUIRED;
       endoneof;
+
+      numeric varid   = PmConfigVar.ManualFanDuty,
+        questionid  = QUESTION_MANUAL_FAN_DUTY,
+        prompt      = STRING_TOKEN(STR_MANUAL_FAN_DUTY_PROMPT),
+        help        = STRING_TOKEN(STR_MANUAL_FAN_DUTY_HELP),
+        flags       = DISPLAY_UINT_DEC | NUMERIC_SIZE_1 | INTERACTIVE | RESET_REQUIRED,
+        minimum     = 0,
+        maximum     = 100,
+        step        = 1,
+        default     = 0,
+      endnumeric;
       oneof varid   = PlatformSetupVar.DebugMode,
         prompt      = STRING_TOKEN(STR_DEBUG_MODE_PROMPT),
         help        = STRING_TOKEN(STR_DEBUG_MODE_HELP),

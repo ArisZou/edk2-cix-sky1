@@ -179,6 +179,8 @@ SetupManagerCallback (
       PmConfigApplyToSpi (gSetupManagerPrivate.HiiHandle);
     } else if (QuestionId == QUESTION_PMCF_RESET_SPI) {
       PmConfigResetStockSpi (gSetupManagerPrivate.HiiHandle);
+    } else if (QuestionId == QUESTION_MANUAL_FAN_DUTY) {
+      PmConfigApplyLiveFanDuty (Value->u8);
     }
   }
 
