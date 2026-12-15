@@ -40,9 +40,6 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
     External (_SB_.SPFM, MethodObj)    // 0 Arguments
     External (_SB_.SPFP, MethodObj)    // 0 Arguments
     External (_SB_.TZB0, ThermalZoneObj)
-    External (_SB_.TZB1, ThermalZoneObj)
-    External (_SB_.TZM0, ThermalZoneObj)
-    External (_SB_.TZM1, ThermalZoneObj)
     External (_SB_.TZGT, ThermalZoneObj)
     External (_SB_.SPI0, DeviceObj)
     External (_SB_.SUB0.CUB0, DeviceObj)
@@ -2633,36 +2630,31 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 Return (0x0F)
             }
 
-            // Revision=0, FineGrain=0 (discrete _FPS states), StepSize=5, LowSpeedNotify=0
+            // Revision=0, FineGrain=1 (0..100% direct scale), StepSize=1, LowSpeedNotify=0
             Name (_FIF, Package (0x04)
             {
                 Zero,
-                Zero,
-                0x05,
+                One,
+                One,
                 Zero
-            })
-
-            // Ordered highest -> lowest: { Control%, TripPoint, SpeedRPM, Noise, Power }
-            Name (_FPS, Package (0x06)
-            {
-                Zero,
-                Package (0x05) { 0x64, 0x00, 0x0ED8, 0xFFFFFFFF, 0xFFFFFFFF }, // 100% (~3800 RPM)
-                Package (0x05) { 0x41, 0x01, 0x09C4, 0xFFFFFFFF, 0xFFFFFFFF }, //  65% (~2500 RPM)
-                Package (0x05) { 0x28, 0x02, 0x0708, 0xFFFFFFFF, 0xFFFFFFFF }, //  40% (~1800 RPM)
-                Package (0x05) { 0x19, 0x03, 0x04B0, 0xFFFFFFFF, 0xFFFFFFFF }, //  25% (~1200 RPM)
-                Package (0x05) { 0x00, 0xFFFFFFFF, 0x0000, 0xFFFFFFFF, 0xFFFFFFFF } // 0% (Off)
             })
 
             Method (_FSL, 1, Serialized)
             {
-                \_SB.EC0.SFPW (Arg0, Zero, Zero)
+                Local0 = Arg0
+                If ((Local0 < 0x19))
+                {
+                    Local0 = 0x19
+                }
+
+                \_SB.EC0.SFPW (Local0, Zero, Zero)
             }
 
             Name (FSTP, Package (0x03)
             {
                 Zero,
                 Zero,
-                Zero
+                0xFFFFFFFF
             })
 
             Method (_FST, 0, Serialized)
@@ -2674,69 +2666,31 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 }
 
                 FSTP [One] = Local0
-                FSTP [0x02] = \_SB.EC0.GFRP ()
+                FSTP [0x02] = 0xFFFFFFFF
                 Return (FSTP)
             }
         }
 
         Scope (\_SB.TZB0)
         {
+            Method (_TZP, 0, NotSerialized) { Return (30) }   // 3.0s polling to damp brief spikes
             Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
             Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
             Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
-            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
             Name (_AL0, Package (0x01) { \_SB.FAN0 })
             Name (_AL1, Package (0x01) { \_SB.FAN0 })
             Name (_AL2, Package (0x01) { \_SB.FAN0 })
-            Name (_AL3, Package (0x01) { \_SB.FAN0 })
-        }
-
-        Scope (\_SB.TZB1)
-        {
-            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
-            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
-            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
-            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
-            Name (_AL0, Package (0x01) { \_SB.FAN0 })
-            Name (_AL1, Package (0x01) { \_SB.FAN0 })
-            Name (_AL2, Package (0x01) { \_SB.FAN0 })
-            Name (_AL3, Package (0x01) { \_SB.FAN0 })
-        }
-
-        Scope (\_SB.TZM0)
-        {
-            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
-            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
-            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
-            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
-            Name (_AL0, Package (0x01) { \_SB.FAN0 })
-            Name (_AL1, Package (0x01) { \_SB.FAN0 })
-            Name (_AL2, Package (0x01) { \_SB.FAN0 })
-            Name (_AL3, Package (0x01) { \_SB.FAN0 })
-        }
-
-        Scope (\_SB.TZM1)
-        {
-            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
-            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
-            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
-            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
-            Name (_AL0, Package (0x01) { \_SB.FAN0 })
-            Name (_AL1, Package (0x01) { \_SB.FAN0 })
-            Name (_AL2, Package (0x01) { \_SB.FAN0 })
-            Name (_AL3, Package (0x01) { \_SB.FAN0 })
         }
 
         Scope (\_SB.TZGT)
         {
+            Method (_TZP, 0, NotSerialized) { Return (30) }   // 3.0s polling to damp brief spikes
             Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
             Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
             Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
-            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
             Name (_AL0, Package (0x01) { \_SB.FAN0 })
             Name (_AL1, Package (0x01) { \_SB.FAN0 })
             Name (_AL2, Package (0x01) { \_SB.FAN0 })
-            Name (_AL3, Package (0x01) { \_SB.FAN0 })
         }
 
         Device (PVC0)
