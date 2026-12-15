@@ -77,6 +77,10 @@ hashes in [manifests/blobs](manifests/blobs):
 
 This fork extends upstream `HeyMeco/edk2-cix-sky1` with a modular 1080p UEFI Setup GUI, fast QEMU UI iteration, and Orange Pi 6 Plus hardware telemetry/tuning:
 
+<p align="center">
+  <img src="assets/setup-gui-1080p.png" alt="Orange Pi 6 Plus 1080p Adwaita UEFI Setup GUI" width="900">
+</p>
+
 * **Modular 1080p Adwaita UEFI Setup GUI** ([DisplayEngineDxe](edk2-project/MdeModulePkg/Universal/DisplayEngineDxe)): zero-patch `PACKAGES_PATH` drop-in replacement for upstream `DisplayEngineDxe` (no core `edk2` modifications) featuring anti-aliased bitmap typography, dirty-rect 60 FPS USB mouse/tablet cursor tracking, pill toggle switches, and modal dropdown/numeric steppers.
 * **Declarative Theme Compiler & ~4s QEMU Dev Loop** ([tools/ui/](tools/ui)): `theme.yaml` -> `build_theme.py` compiles colors, layout metrics, and TTF glyphs into `Theme.h` + `FontAtlas.h`; `./tools/ui/run-qemu.sh` builds `ArmVirtQemu` (AArch64) incrementally inside the container and boots straight into the 1920x1080 Setup GUI in ~4 seconds.
 * **Orange Pi 6 Plus Telemetry, Fan Curve & PMCF Tuner** ([OPI6Plus](edk2-project/Platform/CIX/Sky1/OPI6Plus), [SetupManagerDxe](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe)):

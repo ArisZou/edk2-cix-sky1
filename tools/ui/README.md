@@ -2,6 +2,8 @@
 
 This directory provides a desktop iteration workflow for the zero-patch `DisplayEngineDxe` replacement in `edk2-project/MdeModulePkg/Universal/DisplayEngineDxe/`.
 
+![1080p Adwaita UEFI Setup GUI](../../assets/setup-gui-1080p.png)
+
 ## Files
 
 * `theme.yaml` — declarative screen resolution, font path/size, Adwaita color palette, and layout geometry.
