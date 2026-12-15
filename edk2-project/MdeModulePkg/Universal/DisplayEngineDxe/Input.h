@@ -1,5 +1,5 @@
 /** @file
-  Unified keyboard and mouse input module.
+  Unified keyboard + SimplePointer + AbsolutePointer input layer.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -13,11 +13,14 @@ typedef enum {
   GuiInputNone = 0,
   GuiInputUp,
   GuiInputDown,
+  GuiInputLeft,
+  GuiInputRight,
   GuiInputEnter,
   GuiInputEsc,
   GuiInputF10,
   GuiInputMouseMove,
-  GuiInputMouseClick
+  GuiInputMouseClick,
+  GuiInputMouseRightClick
 } GUI_INPUT_TYPE;
 
 typedef struct {

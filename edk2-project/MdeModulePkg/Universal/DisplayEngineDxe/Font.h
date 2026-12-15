@@ -1,5 +1,5 @@
 /** @file
-  Pluggable scalable font renderer for the GUI Display Engine.
+  Anti-aliased TTF atlas font renderer with HII fallback.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -12,6 +12,17 @@
 EFI_STATUS
 FontInit (
   VOID
+  );
+
+INTN
+FontLineHeight (
+  VOID
+  );
+
+INTN
+FontMeasureString (
+  IN CONST CHAR16  *Str,
+  IN INTN          Scale
   );
 
 VOID

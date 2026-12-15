@@ -1,19 +1,93 @@
 /** @file
-  Unified keyboard + SimplePointer mouse polling loop.
+  Unified keyboard + SimplePointer + AbsolutePointer polling loop.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
 #include "Input.h"
 #include <Protocol/SimplePointer.h>
+#include <Protocol/AbsolutePointer.h>
+#include <Protocol/UsbIo.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/MemoryAllocationLib.h>
 
-STATIC EFI_SIMPLE_POINTER_PROTOCOL  *mPointer    = NULL;
-STATIC INTN                         mMouseX      = 0;
-STATIC INTN                         mMouseY      = 0;
-STATIC INTN                         mScreenW     = 1920;
-STATIC INTN                         mScreenH     = 1080;
-STATIC BOOLEAN                      mPrevLeftBtn = FALSE;
+STATIC EFI_SIMPLE_POINTER_PROTOCOL    *mSimplePtr    = NULL;
+STATIC EFI_ABSOLUTE_POINTER_PROTOCOL  *mAbsPtr       = NULL;
+STATIC INTN                           mMouseX        = 0;
+STATIC INTN                           mMouseY        = 0;
+STATIC INTN                           mScreenW       = 1920;
+STATIC INTN                           mScreenH       = 1080;
+STATIC INT64                          mAccX          = 0;
+STATIC INT64                          mAccY          = 0;
+STATIC BOOLEAN                        mPrevLeftBtn   = FALSE;
+STATIC BOOLEAN                        mPrevRightBtn  = FALSE;
+STATIC BOOLEAN                        mPrevAbsTouch  = FALSE;
+STATIC UINTN                          mProbeCounter  = 0;
+
+STATIC
+VOID
+ProbePointers (
+  VOID
+  )
+{
+  // Connect all USB IO handles to ensure mouse protocols are installed
+  UINTN       HandleCount;
+  EFI_HANDLE  *HandleBuffer;
+  EFI_STATUS  Status;
+
+  HandleCount  = 0;
+  HandleBuffer = NULL;
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &HandleCount, &HandleBuffer);
+  if (!EFI_ERROR (Status) && (HandleBuffer != NULL)) {
+    for (UINTN Idx = 0; Idx < HandleCount; Idx++) {
+      gBS->ConnectController (HandleBuffer[Idx], NULL, NULL, TRUE);
+    }
+    FreePool (HandleBuffer);
+  }
+
+  if (mSimplePtr == NULL) {
+    if (gST->ConsoleInHandle != NULL) {
+      gBS->HandleProtocol (gST->ConsoleInHandle, &gEfiSimplePointerProtocolGuid, (VOID **)&mSimplePtr);
+    }
+
+    if (mSimplePtr == NULL) {
+      gBS->LocateProtocol (&gEfiSimplePointerProtocolGuid, NULL, (VOID **)&mSimplePtr);
+    }
+  }
+
+  if (mAbsPtr == NULL) {
+    if (gST->ConsoleInHandle != NULL) {
+      gBS->HandleProtocol (gST->ConsoleInHandle, &gEfiAbsolutePointerProtocolGuid, (VOID **)&mAbsPtr);
+    }
+
+    if (mAbsPtr == NULL) {
+      gBS->LocateProtocol (&gEfiAbsolutePointerProtocolGuid, NULL, (VOID **)&mAbsPtr);
+    }
+  }
+}
+
+STATIC
+VOID
+ClampCursor (
+  VOID
+  )
+{
+  if (mMouseX < 0) {
+    mMouseX = 0;
+  }
+
+  if (mMouseY < 0) {
+    mMouseY = 0;
+  }
+
+  if (mMouseX >= mScreenW) {
+    mMouseX = mScreenW - 1;
+  }
+
+  if (mMouseY >= mScreenH) {
+    mMouseY = mScreenH - 1;
+  }
+}
 
 VOID
 InputInit (
@@ -21,11 +95,15 @@ InputInit (
   IN UINTN  ScreenHeight
   )
 {
-  mScreenW = (INTN)ScreenWidth;
-  mScreenH = (INTN)ScreenHeight;
-  mMouseX  = mScreenW / 2;
-  mMouseY  = mScreenH / 2;
-  gBS->LocateProtocol (&gEfiSimplePointerProtocolGuid, NULL, (VOID **)&mPointer);
+  mScreenW   = (INTN)ScreenWidth;
+  mScreenH   = (INTN)ScreenHeight;
+  mMouseX    = mScreenW / 2;
+  mMouseY    = mScreenH / 2;
+  mAccX      = 0;
+  mAccY      = 0;
+  mSimplePtr = NULL;
+  mAbsPtr    = NULL;
+  ProbePointers ();
 }
 
 VOID
@@ -43,9 +121,10 @@ InputWaitEvent (
   OUT GUI_INPUT_EVENT  *Event
   )
 {
-  EFI_INPUT_KEY             Key;
-  EFI_SIMPLE_POINTER_STATE  PtrState;
-  EFI_STATUS                Status;
+  EFI_INPUT_KEY               Key;
+  EFI_SIMPLE_POINTER_STATE    PtrState;
+  EFI_ABSOLUTE_POINTER_STATE  AbsState;
+  EFI_STATUS                  Status;
 
   Event->Type   = GuiInputNone;
   Event->MouseX = mMouseX;
@@ -61,6 +140,12 @@ InputWaitEvent (
         } else if (Key.ScanCode == SCAN_DOWN) {
           Event->Type = GuiInputDown;
           return;
+        } else if (Key.ScanCode == SCAN_LEFT) {
+          Event->Type = GuiInputLeft;
+          return;
+        } else if (Key.ScanCode == SCAN_RIGHT) {
+          Event->Type = GuiInputRight;
+          return;
         } else if (Key.ScanCode == SCAN_ESC) {
           Event->Type = GuiInputEsc;
           return;
@@ -74,38 +159,98 @@ InputWaitEvent (
       }
     }
 
-    if (mPointer != NULL) {
-      Status = mPointer->GetState (mPointer, &PtrState);
+    if ((mSimplePtr == NULL) || (mAbsPtr == NULL)) {
+      mProbeCounter++;
+      if (mProbeCounter >= 100) {
+        mProbeCounter = 0;
+        ProbePointers ();
+      }
+    }
+
+    if (mSimplePtr != NULL) {
+      Status = mSimplePtr->GetState (mSimplePtr, &PtrState);
       if (!EFI_ERROR (Status)) {
-        BOOLEAN  Moved = (PtrState.RelativeMovementX != 0) || (PtrState.RelativeMovementY != 0);
-        mMouseX += (INTN)(PtrState.RelativeMovementX / 16);
-        mMouseY += (INTN)(PtrState.RelativeMovementY / 16);
-        if (mMouseX < 0) {
-          mMouseX = 0;
+        INT64    ResX;
+        INT64    ResY;
+        INTN     Dx;
+        INTN     Dy;
+        BOOLEAN  Moved;
+        BOOLEAN  LeftClick;
+        BOOLEAN  RightClick;
+
+        ResX = ((mSimplePtr->Mode != NULL) && (mSimplePtr->Mode->ResolutionX > 0))
+               ? (INT64)mSimplePtr->Mode->ResolutionX
+               : 4;
+        ResY = ((mSimplePtr->Mode != NULL) && (mSimplePtr->Mode->ResolutionY > 0))
+               ? (INT64)mSimplePtr->Mode->ResolutionY
+               : 4;
+
+        mAccX += (INT64)PtrState.RelativeMovementX * 16;
+        mAccY += (INT64)PtrState.RelativeMovementY * 16;
+        Dx     = (INTN)(mAccX / ResX);
+        Dy     = (INTN)(mAccY / ResY);
+        mAccX %= ResX;
+        mAccY %= ResY;
+
+        Moved = (Dx != 0) || (Dy != 0);
+        mMouseX += Dx;
+        mMouseY += Dy;
+        ClampCursor ();
+
+        Event->MouseX = mMouseX;
+        Event->MouseY = mMouseY;
+
+        LeftClick  = PtrState.LeftButton && !mPrevLeftBtn;
+        RightClick = PtrState.RightButton && !mPrevRightBtn;
+        mPrevLeftBtn  = PtrState.LeftButton;
+        mPrevRightBtn = PtrState.RightButton;
+
+        if (LeftClick) {
+          Event->Type = GuiInputMouseClick;
+          return;
         }
 
-        if (mMouseY < 0) {
-          mMouseY = 0;
+        if (RightClick) {
+          Event->Type = GuiInputMouseRightClick;
+          return;
         }
 
-        if (mMouseX >= mScreenW) {
-          mMouseX = mScreenW - 1;
+        if (Moved) {
+          Event->Type = GuiInputMouseMove;
+          return;
         }
+      }
+    }
 
-        if (mMouseY >= mScreenH) {
-          mMouseY = mScreenH - 1;
+    if (mAbsPtr != NULL) {
+      Status = mAbsPtr->GetState (mAbsPtr, &AbsState);
+      if (!EFI_ERROR (Status) && (mAbsPtr->Mode != NULL)) {
+        UINT64   SpanX = mAbsPtr->Mode->AbsoluteMaxX - mAbsPtr->Mode->AbsoluteMinX;
+        UINT64   SpanY = mAbsPtr->Mode->AbsoluteMaxY - mAbsPtr->Mode->AbsoluteMinY;
+        BOOLEAN  Touch = (AbsState.ActiveButtons & EFI_ABSP_TouchActive) != 0;
+        BOOLEAN  Moved = FALSE;
+
+        if ((SpanX > 0) && (SpanY > 0)) {
+          INTN  NewX = (INTN)(((AbsState.CurrentX - mAbsPtr->Mode->AbsoluteMinX) * (UINT64)(mScreenW - 1)) / SpanX);
+          INTN  NewY = (INTN)(((AbsState.CurrentY - mAbsPtr->Mode->AbsoluteMinY) * (UINT64)(mScreenH - 1)) / SpanY);
+          if ((NewX != mMouseX) || (NewY != mMouseY)) {
+            mMouseX = NewX;
+            mMouseY = NewY;
+            ClampCursor ();
+            Moved = TRUE;
+          }
         }
 
         Event->MouseX = mMouseX;
         Event->MouseY = mMouseY;
 
-        if (PtrState.LeftButton && !mPrevLeftBtn) {
-          mPrevLeftBtn = TRUE;
-          Event->Type  = GuiInputMouseClick;
+        if (Touch && !mPrevAbsTouch) {
+          mPrevAbsTouch = TRUE;
+          Event->Type   = GuiInputMouseClick;
           return;
         }
 
-        mPrevLeftBtn = PtrState.LeftButton;
+        mPrevAbsTouch = Touch;
         if (Moved) {
           Event->Type = GuiInputMouseMove;
           return;

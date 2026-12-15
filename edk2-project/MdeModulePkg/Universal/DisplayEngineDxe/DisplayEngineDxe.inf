@@ -15,6 +15,7 @@
 
 [Sources]
   Theme.h
+  FontAtlas.h
   Canvas.h
   Canvas.c
   Font.h
@@ -48,7 +49,9 @@
   gEfiHiiPopupProtocolGuid              ## PRODUCES
   gEfiGraphicsOutputProtocolGuid        ## CONSUMES
   gEfiSimplePointerProtocolGuid         ## SOMETIMES_CONSUMES
+  gEfiAbsolutePointerProtocolGuid       ## SOMETIMES_CONSUMES
   gEfiHiiFontProtocolGuid               ## CONSUMES
+  gEfiUsbIoProtocolGuid                 ## SOMETIMES_CONSUMES
 
 [Depex]
   gEfiHiiDatabaseProtocolGuid AND gEfiHiiConfigRoutingProtocolGuid AND gEdkiiFormBrowserEx2ProtocolGuid

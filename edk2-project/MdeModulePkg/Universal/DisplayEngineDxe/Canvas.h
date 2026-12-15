@@ -66,7 +66,29 @@ CanvasDrawBorder (
   );
 
 VOID
+CanvasDrawToggleSwitch (
+  IN OUT GUI_CANVAS  *Canvas,
+  IN     INTN        X,
+  IN     INTN        Y,
+  IN     INTN        W,
+  IN     INTN        H,
+  IN     BOOLEAN     Checked
+  );
+
+VOID
+CanvasResetCursor (
+  VOID
+  );
+
+VOID
 CanvasDrawCursor (
+  IN OUT GUI_CANVAS  *Canvas,
+  IN     INTN        X,
+  IN     INTN        Y
+  );
+
+VOID
+CanvasDrawCursorFast (
   IN OUT GUI_CANVAS  *Canvas,
   IN     INTN        X,
   IN     INTN        Y
@@ -75,6 +97,15 @@ CanvasDrawCursor (
 EFI_STATUS
 CanvasPresent (
   IN GUI_CANVAS  *Canvas
+  );
+
+EFI_STATUS
+CanvasPresentRect (
+  IN GUI_CANVAS  *Canvas,
+  IN INTN        X,
+  IN INTN        Y,
+  IN INTN        W,
+  IN INTN        H
   );
 
 #endif
