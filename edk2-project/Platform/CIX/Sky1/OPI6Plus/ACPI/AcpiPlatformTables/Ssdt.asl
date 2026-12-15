@@ -2972,7 +2972,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
         {
             Name (_HID, "PRP0001")  // _HID: Hardware ID
             Name (_UID, 0x20)  // _UID: Unique ID
-            Name (_STA, 0x0B)  // _STA: Status
+            Name (_STA, Zero)  // _STA: Status
             Name (_CRS, ResourceTemplate ()  // _CRS: Current Resource Settings
             {
                 PinGroupFunction (Exclusive, 0x0000, "\\_SB.MUX0", 0x00,
