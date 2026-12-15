@@ -4,22 +4,50 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
+#include <Base.h>
+#include <Uefi/UefiInternalFormRepresentation.h>
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/DebugLib.h>
+#include <Library/HiiLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
+#include <Protocol/DisplayProtocol.h>
+#include <Protocol/HiiPopup.h>
+
 #include "FormRenderer.h"
 #include "Canvas.h"
 #include "Font.h"
 #include "Input.h"
 #include "Telemetry.h"
 #include "Theme.h"
-#include <Library/BaseLib.h>
-#include <Library/BaseMemoryLib.h>
-#include <Library/HiiLib.h>
-#include <Library/MemoryAllocationLib.h>
-#include <Library/PrintLib.h>
 
 #define MAX_VISIBLE_STATEMENTS  256
 
 STATIC GUI_CANVAS  mCanvas;
 STATIC BOOLEAN     mCanvasReady = FALSE;
+
+STATIC
+VOID
+GetStatementHeader (
+  IN  FORM_DISPLAY_ENGINE_STATEMENT  *Stmt,
+  OUT EFI_STRING_ID                  *Prompt,
+  OUT EFI_STRING_ID                  *Help
+  )
+{
+  EFI_IFR_STATEMENT_HEADER  *Hdr;
+
+  *Prompt = 0;
+  *Help   = 0;
+  if ((Stmt == NULL) || (Stmt->OpCode == NULL)) {
+    return;
+  }
+
+  // Every interactive IFR opcode places EFI_IFR_STATEMENT_HEADER immediately after EFI_IFR_OP_HEADER
+  Hdr     = (EFI_IFR_STATEMENT_HEADER *)((UINT8 *)Stmt->OpCode + sizeof (EFI_IFR_OP_HEADER));
+  *Prompt = Hdr->Prompt;
+  *Help   = Hdr->Help;
+}
 
 STATIC
 EFI_STATUS
@@ -67,7 +95,7 @@ GuiRenderForm (
   ZeroMem (UserInputData, sizeof (USER_INPUT));
   Status = EnsureGuiReady ();
   if (EFI_ERROR (Status)) {
-    UserInputData->Action = BROWSER_ACTION_EXIT;
+    UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
     return Status;
   }
 
@@ -128,8 +156,12 @@ GuiRenderForm (
     for (Idx = 0; (Idx < MaxVisibleRows) && ((ScrollOffset + Idx) < ItemCount); Idx++) {
       UINTN                          CurIdx = ScrollOffset + Idx;
       INTN                           RowY   = MainY + 12 + (INTN)Idx * LAYOUT_ROW_H;
-      EFI_STRING                     Prompt = HiiGetString (FormData->HiiHandle, Items[CurIdx]->Prompt, NULL);
+      EFI_STRING_ID                  PromptId, HelpId;
+      EFI_STRING                     Prompt;
       EFI_GRAPHICS_OUTPUT_BLT_PIXEL  TxtCol = COLOR_TEXT_PRIMARY;
+
+      GetStatementHeader (Items[CurIdx], &PromptId, &HelpId);
+      Prompt = HiiGetString (FormData->HiiHandle, PromptId, NULL);
 
       if (CurIdx == Selected) {
         CanvasFillRect (&mCanvas, MainX + 6, RowY, MainW - 12, LAYOUT_ROW_H - 4, COLOR_BG_ROW_HOVER);
@@ -152,11 +184,15 @@ GuiRenderForm (
     FontDrawString (&mCanvas, HelpX + 20, HelpY + 18, L"HELP / INFO", LAYOUT_FONT_SCALE, COLOR_ACCENT);
     CanvasFillRect (&mCanvas, HelpX + 20, HelpY + 62, HelpW - 40, 2, COLOR_BORDER);
 
-    if ((ItemCount > 0) && (Items[Selected]->Help != 0)) {
-      EFI_STRING  HelpStr = HiiGetString (FormData->HiiHandle, Items[Selected]->Help, NULL);
-      if (HelpStr != NULL) {
-        FontDrawStringWrapped (&mCanvas, HelpX + 20, HelpY + 80, HelpW - 40, HelpStr, LAYOUT_FONT_SCALE, COLOR_TEXT_SECONDARY);
-        FreePool (HelpStr);
+    if (ItemCount > 0) {
+      EFI_STRING_ID  SelPromptId, SelHelpId;
+      GetStatementHeader (Items[Selected], &SelPromptId, &SelHelpId);
+      if (SelHelpId != 0) {
+        EFI_STRING  HelpStr = HiiGetString (FormData->HiiHandle, SelHelpId, NULL);
+        if (HelpStr != NULL) {
+          FontDrawStringWrapped (&mCanvas, HelpX + 20, HelpY + 80, HelpW - 40, HelpStr, LAYOUT_FONT_SCALE, COLOR_TEXT_SECONDARY);
+          FreePool (HelpStr);
+        }
       }
     }
 
@@ -203,10 +239,10 @@ GuiRenderForm (
         return EFI_SUCCESS;
       }
     } else if (Event.Type == GuiInputEsc) {
-      UserInputData->Action = BROWSER_ACTION_EXIT;
+      UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
       return EFI_SUCCESS;
     } else if (Event.Type == GuiInputF10) {
-      UserInputData->Action = BROWSER_ACTION_SUBMIT;
+      UserInputData->Action = BROWSER_ACTION_NONE;
       return EFI_SUCCESS;
     }
   }
@@ -230,7 +266,8 @@ GuiConfirmDataChange (
   VOID
   )
 {
-  return BROWSER_ACTION_SUBMIT;
+  // Return Action of Submit (1), Discard (2), None (0)
+  return 1;
 }
 
 EFI_STATUS
