@@ -39,6 +39,11 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
     External (_SB_.SPFA, MethodObj)    // 0 Arguments
     External (_SB_.SPFM, MethodObj)    // 0 Arguments
     External (_SB_.SPFP, MethodObj)    // 0 Arguments
+    External (_SB_.TZB0, ThermalZoneObj)
+    External (_SB_.TZB1, ThermalZoneObj)
+    External (_SB_.TZM0, ThermalZoneObj)
+    External (_SB_.TZM1, ThermalZoneObj)
+    External (_SB_.TZGT, ThermalZoneObj)
     External (_SB_.SPI0, DeviceObj)
     External (_SB_.SUB0.CUB0, DeviceObj)
     External (_SB_.SUB1.CUB1, DeviceObj)
@@ -1075,6 +1080,28 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 If ((\_SB.EC0.TRAS (BUF0, SizeOf (BUF0), BUF1, SizeOf (BUF1)) == Zero))
                 {
                     Return (DUTY) /* \_SB_.EC0_.GFPW.DUTY */
+                }
+
+                Return (0xFFFFFFFF)
+            }
+
+            Method (GFRP, 0, Serialized)
+            {
+                Name (BUF0, Buffer (0x09)
+                {
+                    /* 0000 */  0xDA, 0x03, 0xDD, 0x00, 0x20, 0x00, 0x00, 0x00,
+                    /* 0008 */  0x00
+                })
+                Name (BUF1, Buffer (0x0E){})
+                CreateByteField (BUF1, 0x0A, RPM0)
+                CreateByteField (BUF1, 0x0B, RPM1)
+                CreateByteField (BUF1, 0x0C, RPM2)
+                CreateByteField (BUF1, 0x0D, RPM3)
+                If ((\_SB.EC0.TRAS (BUF0, SizeOf (BUF0), BUF1, SizeOf (BUF1)) == Zero))
+                {
+                    Local0 = ((RPM0 << 0x18) | (RPM1 << 0x10))
+                    Local0 |= ((RPM2 << 0x08) | RPM3)
+                    Return (Local0)
                 }
 
                 Return (0xFFFFFFFF)
@@ -2594,6 +2621,122 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 Local0 = \_SB.EC0.GFPW (Arg0, Arg1)
                 Return (Local0)
             }
+        }
+
+        Device (FAN0)
+        {
+            Name (_HID, EisaId ("PNP0C0B"))  // Generic ACPI Fan
+            Name (_UID, Zero)
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+
+            // Revision=0, FineGrain=0 (discrete _FPS states), StepSize=5, LowSpeedNotify=0
+            Name (_FIF, Package (0x04)
+            {
+                Zero,
+                Zero,
+                0x05,
+                Zero
+            })
+
+            // Ordered highest -> lowest: { Control%, TripPoint, SpeedRPM, Noise, Power }
+            Name (_FPS, Package (0x06)
+            {
+                Zero,
+                Package (0x05) { 0x64, 0x00, 0x0ED8, 0xFFFFFFFF, 0xFFFFFFFF }, // 100% (~3800 RPM)
+                Package (0x05) { 0x41, 0x01, 0x09C4, 0xFFFFFFFF, 0xFFFFFFFF }, //  65% (~2500 RPM)
+                Package (0x05) { 0x28, 0x02, 0x0708, 0xFFFFFFFF, 0xFFFFFFFF }, //  40% (~1800 RPM)
+                Package (0x05) { 0x19, 0x03, 0x04B0, 0xFFFFFFFF, 0xFFFFFFFF }, //  25% (~1200 RPM)
+                Package (0x05) { 0x00, 0xFFFFFFFF, 0x0000, 0xFFFFFFFF, 0xFFFFFFFF } // 0% (Off)
+            })
+
+            Method (_FSL, 1, Serialized)
+            {
+                \_SB.EC0.SFPW (Arg0, Zero, Zero)
+            }
+
+            Name (FSTP, Package (0x03)
+            {
+                Zero,
+                Zero,
+                Zero
+            })
+
+            Method (_FST, 0, Serialized)
+            {
+                Local0 = \_SB.EC0.GFPW (Zero, Zero)
+                If ((Local0 > 0x64))
+                {
+                    Local0 = 0xFFFFFFFF
+                }
+
+                FSTP [One] = Local0
+                FSTP [0x02] = \_SB.EC0.GFRP ()
+                Return (FSTP)
+            }
+        }
+
+        Scope (\_SB.TZB0)
+        {
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+            Name (_AL3, Package (0x01) { \_SB.FAN0 })
+        }
+
+        Scope (\_SB.TZB1)
+        {
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+            Name (_AL3, Package (0x01) { \_SB.FAN0 })
+        }
+
+        Scope (\_SB.TZM0)
+        {
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+            Name (_AL3, Package (0x01) { \_SB.FAN0 })
+        }
+
+        Scope (\_SB.TZM1)
+        {
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+            Name (_AL3, Package (0x01) { \_SB.FAN0 })
+        }
+
+        Scope (\_SB.TZGT)
+        {
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Method (_AC3, 0, NotSerialized) { Return (3252) } // 52 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+            Name (_AL3, Package (0x01) { \_SB.FAN0 })
         }
 
         Device (PVC0)
