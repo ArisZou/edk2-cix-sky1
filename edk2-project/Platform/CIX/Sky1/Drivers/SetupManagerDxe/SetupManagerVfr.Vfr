@@ -8,6 +8,7 @@
 #include <Guid/HiiPlatformSetupFormset.h>
 #include <SetupManagerFormId.h>
 #include <PlatformSetupVar.h>
+#include "PmConfigFlash.h"
 #include <Guid/NetworkStackSetup.h>
 
 #define SUBTITLE(Text) subtitle text = Text;
@@ -28,6 +29,11 @@ formset
     attribute = EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_NON_VOLATILE,
     name  = SystemTableVar,
     guid  = CIX_GLOBAL_VARIABLE_GUID;
+
+  efivarstore PM_CONFIG_SETUP_DATA,
+    attribute = EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_NON_VOLATILE,
+    name  = PmConfigVar,
+    guid  = PM_CONFIG_VAR_GUID;
 
   efivarstore NETWORK_STACK,
     attribute = EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_NON_VOLATILE,
@@ -255,4 +261,5 @@ endif;
 #include "CpuConfig.hfr"
 #include "GmacConfig.hfr"
 #include "VoltageMenu/VoltageConfig.hfr"
+#include "OverclockMenu/OverclockConfig.hfr"
 endformset;

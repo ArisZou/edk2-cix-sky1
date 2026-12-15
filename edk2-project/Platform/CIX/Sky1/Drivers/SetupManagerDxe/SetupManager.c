@@ -6,6 +6,7 @@
 **/
 
 #include "SetupManager.h"
+#include "PmConfigFlash.h"
 
 SETUP_MANAGER_CALLBACK_DATA  gSetupManagerPrivate = {
   SETUP_MANAGER_CALLBACK_DATA_SIGNATURE,
@@ -171,6 +172,14 @@ SetupManagerCallback (
 
   if ((Value == NULL) || (ActionRequest == NULL)) {
     return EFI_INVALID_PARAMETER;
+  }
+
+  if (Action == EFI_BROWSER_ACTION_CHANGING) {
+    if (QuestionId == QUESTION_PMCF_APPLY_SPI) {
+      PmConfigApplyToSpi (gSetupManagerPrivate.HiiHandle);
+    } else if (QuestionId == QUESTION_PMCF_RESET_SPI) {
+      PmConfigResetStockSpi (gSetupManagerPrivate.HiiHandle);
+    }
   }
 
   return EFI_SUCCESS;

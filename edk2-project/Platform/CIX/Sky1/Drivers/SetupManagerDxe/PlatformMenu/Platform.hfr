@@ -140,6 +140,10 @@ suppressif ideqval SystemTableVar.SystemTableSelect == 0x01;
         help   = STRING_TOKEN(STR_DEVICE_POWER_CONTROL_FORM_TITLE_HELP);
 endif;
 suppressif FALSE;
+      goto OVERCLOCK_POWER_FORM_ID,
+        prompt = STRING_TOKEN(STR_OC_FORM_TITLE),
+        help   = STRING_TOKEN(STR_OC_FORM_HELP);
+
       goto VOLTAGE_CONTROL_FORM_ID,
         prompt = STRING_TOKEN(STR_VOLTAGE_CONTROL_FORM_TITLE),
         help   = STRING_TOKEN(STR_VOLTAGE_CONTROL_FORM_HELP);
