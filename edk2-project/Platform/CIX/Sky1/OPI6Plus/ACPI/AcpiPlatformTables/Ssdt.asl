@@ -2639,6 +2639,14 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 Zero
             })
 
+            // Required by Linux acpi_fan even when FineGrain=1; defines 0..100% bounds
+            Name (_FPS, Package (0x03)
+            {
+                Zero,
+                Package (0x05) { 0x64, 0xFFFFFFFF, 0x0ED8, 0xFFFFFFFF, 0xFFFFFFFF },
+                Package (0x05) { 0x00, 0xFFFFFFFF, 0x0000, 0xFFFFFFFF, 0xFFFFFFFF }
+            })
+
             Method (_FSL, 1, Serialized)
             {
                 Local0 = Arg0
