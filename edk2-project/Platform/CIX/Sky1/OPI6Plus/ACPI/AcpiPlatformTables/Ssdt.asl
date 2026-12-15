@@ -40,6 +40,9 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
     External (_SB_.SPFM, MethodObj)    // 0 Arguments
     External (_SB_.SPFP, MethodObj)    // 0 Arguments
     External (_SB_.TZB0, ThermalZoneObj)
+    External (_SB_.TZB1, ThermalZoneObj)
+    External (_SB_.TZM0, ThermalZoneObj)
+    External (_SB_.TZM1, ThermalZoneObj)
     External (_SB_.TZGT, ThermalZoneObj)
     External (_SB_.SPI0, DeviceObj)
     External (_SB_.SUB0.CUB0, DeviceObj)
@@ -2647,6 +2650,8 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 Package (0x05) { 0x00, 0xFFFFFFFF, 0x0000, 0xFFFFFFFF, 0xFFFFFFFF }
             })
 
+            Name (LDTY, 0x19)
+
             Method (_FSL, 1, Serialized)
             {
                 Local0 = Arg0
@@ -2655,25 +2660,25 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                     Local0 = 0x19
                 }
 
-                \_SB.EC0.SFPW (Local0, Zero, Zero)
+                If ((\_SB.EC0.SFPW (Local0, Zero, Zero) == Zero))
+                {
+                    LDTY = Local0
+                }
             }
 
             Name (FSTP, Package (0x03)
             {
                 Zero,
-                Zero,
+                0x19,
                 0xFFFFFFFF
             })
 
             Method (_FST, 0, Serialized)
             {
-                Local0 = \_SB.EC0.GFPW (Zero, Zero)
-                If ((Local0 > 0x64))
-                {
-                    Local0 = 0xFFFFFFFF
-                }
-
-                FSTP [One] = Local0
+                // Poll EC to keep health check active, but report commanded LDTY
+                // so 1% EC PWM rounding (25% -> 24%) cannot trap step_wise at 24 -> 25.
+                \_SB.EC0.GFPW (Zero, Zero)
+                FSTP [One] = LDTY
                 FSTP [0x02] = 0xFFFFFFFF
                 Return (FSTP)
             }
@@ -2681,7 +2686,36 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
         Scope (\_SB.TZB0)
         {
-            Method (_TZP, 0, NotSerialized) { Return (30) }   // 3.0s polling to damp brief spikes
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+        }
+
+        Scope (\_SB.TZB1)
+        {
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+        }
+
+        Scope (\_SB.TZM0)
+        {
+            Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
+            Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
+            Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
+            Name (_AL0, Package (0x01) { \_SB.FAN0 })
+            Name (_AL1, Package (0x01) { \_SB.FAN0 })
+            Name (_AL2, Package (0x01) { \_SB.FAN0 })
+        }
+
+        Scope (\_SB.TZM1)
+        {
             Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
             Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
             Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
@@ -2692,7 +2726,6 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
         Scope (\_SB.TZGT)
         {
-            Method (_TZP, 0, NotSerialized) { Return (30) }   // 3.0s polling to damp brief spikes
             Method (_AC0, 0, NotSerialized) { Return (3552) } // 82 C
             Method (_AC1, 0, NotSerialized) { Return (3452) } // 72 C
             Method (_AC2, 0, NotSerialized) { Return (3352) } // 62 C
