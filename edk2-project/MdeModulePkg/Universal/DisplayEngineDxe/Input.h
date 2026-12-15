@@ -15,12 +15,19 @@ typedef enum {
   GuiInputDown,
   GuiInputLeft,
   GuiInputRight,
+  GuiInputPageUp,
+  GuiInputPageDown,
   GuiInputEnter,
+  GuiInputBack,
   GuiInputEsc,
   GuiInputF10,
   GuiInputMouseMove,
   GuiInputMouseClick,
-  GuiInputMouseRightClick
+  GuiInputMouseRightClick,
+  GuiInputWheelUp,
+  GuiInputWheelDown,
+  GuiInputPlus,
+  GuiInputMinus
 } GUI_INPUT_TYPE;
 
 typedef struct {

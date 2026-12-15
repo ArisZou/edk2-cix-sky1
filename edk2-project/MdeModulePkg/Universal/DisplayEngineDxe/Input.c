@@ -22,6 +22,7 @@ STATIC INT64                          mAccY          = 0;
 STATIC BOOLEAN                        mPrevLeftBtn   = FALSE;
 STATIC BOOLEAN                        mPrevRightBtn  = FALSE;
 STATIC BOOLEAN                        mPrevAbsTouch  = FALSE;
+STATIC BOOLEAN                        mPrevAbsAlt    = FALSE;
 STATIC UINTN                          mProbeCounter  = 0;
 
 STATIC
@@ -30,7 +31,6 @@ ProbePointers (
   VOID
   )
 {
-  // Connect all USB IO handles to ensure mouse protocols are installed
   UINTN       HandleCount;
   EFI_HANDLE  *HandleBuffer;
   EFI_STATUS  Status;
@@ -49,7 +49,6 @@ ProbePointers (
     if (gST->ConsoleInHandle != NULL) {
       gBS->HandleProtocol (gST->ConsoleInHandle, &gEfiSimplePointerProtocolGuid, (VOID **)&mSimplePtr);
     }
-
     if (mSimplePtr == NULL) {
       gBS->LocateProtocol (&gEfiSimplePointerProtocolGuid, NULL, (VOID **)&mSimplePtr);
     }
@@ -59,7 +58,6 @@ ProbePointers (
     if (gST->ConsoleInHandle != NULL) {
       gBS->HandleProtocol (gST->ConsoleInHandle, &gEfiAbsolutePointerProtocolGuid, (VOID **)&mAbsPtr);
     }
-
     if (mAbsPtr == NULL) {
       gBS->LocateProtocol (&gEfiAbsolutePointerProtocolGuid, NULL, (VOID **)&mAbsPtr);
     }
@@ -75,15 +73,12 @@ ClampCursor (
   if (mMouseX < 0) {
     mMouseX = 0;
   }
-
   if (mMouseY < 0) {
     mMouseY = 0;
   }
-
   if (mMouseX >= mScreenW) {
     mMouseX = mScreenW - 1;
   }
-
   if (mMouseY >= mScreenH) {
     mMouseY = mScreenH - 1;
   }
@@ -146,14 +141,29 @@ InputWaitEvent (
         } else if (Key.ScanCode == SCAN_RIGHT) {
           Event->Type = GuiInputRight;
           return;
+        } else if (Key.ScanCode == SCAN_PAGE_UP) {
+          Event->Type = GuiInputPageUp;
+          return;
+        } else if (Key.ScanCode == SCAN_PAGE_DOWN) {
+          Event->Type = GuiInputPageDown;
+          return;
         } else if (Key.ScanCode == SCAN_ESC) {
           Event->Type = GuiInputEsc;
           return;
         } else if (Key.ScanCode == SCAN_F10) {
           Event->Type = GuiInputF10;
           return;
+        } else if ((Key.UnicodeChar == CHAR_BACKSPACE) || (Key.UnicodeChar == 0x007F)) {
+          Event->Type = GuiInputBack;
+          return;
         } else if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == L' ')) {
           Event->Type = GuiInputEnter;
+          return;
+        } else if ((Key.UnicodeChar == L'+') || (Key.UnicodeChar == L'=')) {
+          Event->Type = GuiInputPlus;
+          return;
+        } else if ((Key.UnicodeChar == L'-') || (Key.UnicodeChar == L'_')) {
+          Event->Type = GuiInputMinus;
           return;
         }
       }
@@ -209,12 +219,18 @@ InputWaitEvent (
           Event->Type = GuiInputMouseClick;
           return;
         }
-
         if (RightClick) {
           Event->Type = GuiInputMouseRightClick;
           return;
         }
-
+        if (PtrState.RelativeMovementZ > 0) {
+          Event->Type = GuiInputWheelUp;
+          return;
+        }
+        if (PtrState.RelativeMovementZ < 0) {
+          Event->Type = GuiInputWheelDown;
+          return;
+        }
         if (Moved) {
           Event->Type = GuiInputMouseMove;
           return;
@@ -228,6 +244,7 @@ InputWaitEvent (
         UINT64   SpanX = mAbsPtr->Mode->AbsoluteMaxX - mAbsPtr->Mode->AbsoluteMinX;
         UINT64   SpanY = mAbsPtr->Mode->AbsoluteMaxY - mAbsPtr->Mode->AbsoluteMinY;
         BOOLEAN  Touch = (AbsState.ActiveButtons & EFI_ABSP_TouchActive) != 0;
+        BOOLEAN  Alt   = (AbsState.ActiveButtons & 0x02) != 0;
         BOOLEAN  Moved = FALSE;
 
         if ((SpanX > 0) && (SpanY > 0)) {
@@ -249,8 +266,14 @@ InputWaitEvent (
           Event->Type   = GuiInputMouseClick;
           return;
         }
+        if (Alt && !mPrevAbsAlt) {
+          mPrevAbsAlt = TRUE;
+          Event->Type = GuiInputMouseRightClick;
+          return;
+        }
 
         mPrevAbsTouch = Touch;
+        mPrevAbsAlt   = Alt;
         if (Moved) {
           Event->Type = GuiInputMouseMove;
           return;

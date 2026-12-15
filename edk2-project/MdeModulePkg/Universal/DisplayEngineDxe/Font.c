@@ -239,6 +239,11 @@ FontDrawStringWrapped (
     }
 
     while (Str < WordEnd) {
+      INTN  ChW = FontCharAdvance (*Str);
+      if ((CurX > X) && ((CurX + ChW) > (X + MaxWidth))) {
+        CurX  = X;
+        CurY += StepY;
+      }
       CurX += FontDrawChar (Canvas, CurX, CurY, *Str, Color);
       Str++;
     }
