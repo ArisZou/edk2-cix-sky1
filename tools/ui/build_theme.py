@@ -7,6 +7,17 @@ ROOT = Path(__file__).resolve().parents[2]
 CFG_PATH = Path(__file__).resolve().parent / "theme.yaml"
 OUT_DIR = ROOT / "edk2-project/MdeModulePkg/Universal/DisplayEngineDxe"
 
+FONT_FALLBACKS = [
+    "/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+]
+
 
 def hex_to_rgb(h: str):
     h = h.lstrip("#")
@@ -54,9 +65,18 @@ def generate_theme_h(cfg):
 
 
 def generate_font_atlas(cfg):
-    font_path = cfg["font"]["path"]
+    configured_path = cfg["font"]["path"]
     font_size = int(cfg["font"]["size"])
-    font = ImageFont.truetype(font_path, font_size)
+    candidates = [configured_path] + [p for p in FONT_FALLBACKS if p != configured_path]
+    resolved_path = next((p for p in candidates if Path(p).is_file()), None)
+    if resolved_path is None:
+        raise FileNotFoundError(
+            f"No usable TTF font found. Checked: {', '.join(candidates)}"
+        )
+    if resolved_path != configured_path:
+        print(f"Note: {configured_path} not found; using fallback font {resolved_path}")
+
+    font = ImageFont.truetype(resolved_path, font_size)
     ascent, descent = font.getmetrics()
     line_height = ascent + descent
 
