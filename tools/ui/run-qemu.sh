@@ -84,11 +84,17 @@ if [[ ! -f "$VARS" ]]; then
   truncate -s 64M "$VARS"
 fi
 
-echo ">>> Launching QEMU (press Esc during boot to enter UEFI Setup) <<<"
+# Auto-exit UEFI Shell straight into Setup via a tiny virtual FAT drive
+ESP="/tmp/opi6-qemu-esp"
+mkdir -p "$ESP"
+printf 'exit\r\n' > "$ESP/startup.nsh"
+
+echo ">>> Launching QEMU (auto-entering UEFI Setup...) <<<"
 exec qemu-system-aarch64 \
   -M virt -cpu cortex-a72 -smp 4 -m 1024 \
   -drive if=pflash,format=raw,readonly=on,file="$CODE" \
   -drive if=pflash,format=raw,file="$VARS" \
+  -drive format=raw,file=fat:rw:"$ESP" \
   -device virtio-gpu-pci,xres=1920,yres=1080 \
   -device qemu-xhci \
   -device usb-kbd \

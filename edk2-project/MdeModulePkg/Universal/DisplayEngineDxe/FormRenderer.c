@@ -114,8 +114,13 @@ IsStatementSelectable (
   }
 
   Op = Stmt->OpCode->OpCode;
-  if ((Op == EFI_IFR_SUBTITLE_OP) || (Op == EFI_IFR_TEXT_OP)) {
+  if (Op == EFI_IFR_SUBTITLE_OP) {
     return FALSE;
+  }
+
+  if (Op == EFI_IFR_TEXT_OP) {
+    EFI_IFR_QUESTION_HEADER  *QHdr = (EFI_IFR_QUESTION_HEADER *)((UINT8 *)Stmt->OpCode + sizeof (EFI_IFR_OP_HEADER));
+    return ((QHdr->Flags & EFI_IFR_FLAG_CALLBACK) != 0);
   }
 
   return TRUE;
@@ -637,6 +642,48 @@ RunNumericModal (
 }
 
 STATIC
+VOID
+DrawStringEllipsis (
+  IN OUT GUI_CANVAS                     *Canvas,
+  IN     INTN                           X,
+  IN     INTN                           Y,
+  IN     CONST CHAR16                   *Str,
+  IN     INTN                           MaxWidth,
+  IN     INTN                           Scale,
+  IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
+  )
+{
+  CHAR16  Buf[256];
+  UINTN   Len;
+
+  if ((Str == NULL) || (MaxWidth <= 0)) {
+    return;
+  }
+
+  if (FontMeasureString (Str, Scale) <= MaxWidth) {
+    FontDrawString (Canvas, X, Y, Str, Scale, Color);
+    return;
+  }
+
+  UnicodeSPrint (Buf, sizeof (Buf), L"%s", Str);
+  Len = StrLen (Buf);
+  while (Len > 0) {
+    if (Len + 3 < 256) {
+      Buf[Len]     = L'.';
+      Buf[Len + 1] = L'.';
+      Buf[Len + 2] = L'.';
+      Buf[Len + 3] = L'\0';
+      if (FontMeasureString (Buf, Scale) <= MaxWidth) {
+        FontDrawString (Canvas, X, Y, Buf, Scale, Color);
+        return;
+      }
+    }
+    Len--;
+    Buf[Len] = L'\0';
+  }
+}
+
+STATIC
 UINTN
 FindNextSelectable (
   IN FORM_DISPLAY_ENGINE_STATEMENT  **Items,
@@ -834,28 +881,43 @@ GuiRenderForm (
         TxtCol = COLOR_TEXT_PRIMARY;
       }
 
-      if (Prompt != NULL) {
-        FontDrawString (&mCanvas, MainX + 28, TxtY, Prompt, LAYOUT_FONT_SCALE, TxtCol);
-        FreePool (Prompt);
-      }
+      {
+        INTN  ValW          = 0;
+        INTN  RightReserve  = 36;
+        INTN  MaxPromptW;
 
-      if (IsSubtitle) {
-        CanvasFillRect (&mCanvas, MainX + 28, RowY + LAYOUT_ROW_H - 8, MainW - 56, 1, COLOR_BORDER);
-      }
+        ValBuf[0] = L'\0';
+        ValAccent = FALSE;
+        if (Items[CurIdx]->OpCode->OpCode == EFI_IFR_CHECKBOX_OP) {
+          RightReserve = 28 + 54 + 20;
+        } else {
+          FormatStatementValue (FormData, Items[CurIdx], ValBuf, sizeof (ValBuf), &ValAccent);
+          if (ValBuf[0] != L'\0') {
+            ValW         = FontMeasureString (ValBuf, LAYOUT_FONT_SCALE);
+            RightReserve = 28 + ValW + 20;
+          }
+        }
 
-      if (Items[CurIdx]->OpCode->OpCode == EFI_IFR_CHECKBOX_OP) {
-        CanvasDrawToggleSwitch (
-          &mCanvas,
-          MainX + MainW - 28 - 54,
-          RowY + (LAYOUT_ROW_H - 4 - 26) / 2,
-          54,
-          26,
-          (Items[CurIdx]->CurrentValue.Value.b != FALSE)
-          );
-      } else {
-        FormatStatementValue (FormData, Items[CurIdx], ValBuf, sizeof (ValBuf), &ValAccent);
-        if (ValBuf[0] != L'\0') {
-          INTN  ValW = FontMeasureString (ValBuf, LAYOUT_FONT_SCALE);
+        MaxPromptW = MainW - 28 - RightReserve;
+        if (Prompt != NULL) {
+          DrawStringEllipsis (&mCanvas, MainX + 28, TxtY, Prompt, MaxPromptW, LAYOUT_FONT_SCALE, TxtCol);
+          FreePool (Prompt);
+        }
+
+        if (IsSubtitle) {
+          CanvasFillRect (&mCanvas, MainX + 28, RowY + LAYOUT_ROW_H - 8, MainW - 56, 1, COLOR_BORDER);
+        }
+
+        if (Items[CurIdx]->OpCode->OpCode == EFI_IFR_CHECKBOX_OP) {
+          CanvasDrawToggleSwitch (
+            &mCanvas,
+            MainX + MainW - 28 - 54,
+            RowY + (LAYOUT_ROW_H - 4 - 26) / 2,
+            54,
+            26,
+            (Items[CurIdx]->CurrentValue.Value.b != FALSE)
+            );
+        } else if (ValBuf[0] != L'\0') {
           FontDrawString (
             &mCanvas,
             MainX + MainW - 28 - ValW,
