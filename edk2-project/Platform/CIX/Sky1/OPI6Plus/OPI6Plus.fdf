@@ -100,7 +100,7 @@ READ_LOCK_STATUS   = TRUE
     INF Silicon/CIX/Sky1/Drivers/ClockDxe/ClockDxe.inf
 !endif
     # reset
-    INF Silicon/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
+    INF Platform/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
     INF Platform/CIX/Sky1/Drivers/S3SaveStateDxe/S3SaveStateDxe.inf
     INF Silicon/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
 !if $(STMM_SUPPORT) == TRUE

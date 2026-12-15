@@ -1,0 +1,33 @@
+## @file
+#  Open-source CIX Sky1 Reset Protocol DXE driver.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = ResetDxe
+  FILE_GUID                      = 1a9b022b-7686-798a-30a4-947aca7d42d6
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = ResetDxeEntryPoint
+
+[Sources]
+  ResetDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  IoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gCixResetProtocolGuid          ## PRODUCES
+
+[Depex]
+  TRUE
