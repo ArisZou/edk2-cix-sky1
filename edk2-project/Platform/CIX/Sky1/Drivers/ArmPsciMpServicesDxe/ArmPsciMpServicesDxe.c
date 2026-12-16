@@ -30,6 +30,7 @@
 
 #pragma pack(1)
 typedef struct {
+  VOID                       *StackTop;
   EFI_PROCESSOR_INFORMATION  Info;
   volatile UINT32            State;
   EFI_AP_PROCEDURE           Procedure;
@@ -532,10 +533,14 @@ ArmPsciMpServicesDxeEntryPoint (
     } else {
       mCpuData[Index].Stack = AllocatePages (EFI_SIZE_TO_PAGES (AP_STACK_SIZE));
       if (mCpuData[Index].Stack != NULL) {
+        extern VOID EFIAPI SecondaryCoreEntryAsm (VOID);
+        mCpuData[Index].StackTop = mCpuData[Index].Stack + AP_STACK_SIZE;
+        WriteBackDataCacheRange (mMpIdrList, mNumCpus * sizeof (UINT64));
+        WriteBackDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
         // Power on secondary core via PSCI
         Status = PsciCpuOn (
                    mMpIdrList[Index],
-                   (UINT64)SecondaryCoreEntry,
+                   (UINT64)SecondaryCoreEntryAsm,
                    (UINT64)&mCpuData[Index]
                    );
         if (EFI_ERROR (Status)) {

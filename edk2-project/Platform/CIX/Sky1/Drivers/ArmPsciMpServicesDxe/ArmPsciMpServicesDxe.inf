@@ -20,6 +20,9 @@
 [Sources]
   ArmPsciMpServicesDxe.c
 
+[Sources.AARCH64]
+  SecondaryCoreEntry.S
+
 [Packages]
   ArmPkg/ArmPkg.dec
   ArmPlatformPkg/ArmPlatformPkg.dec
