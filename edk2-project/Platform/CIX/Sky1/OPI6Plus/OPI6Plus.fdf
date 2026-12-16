@@ -102,7 +102,7 @@ READ_LOCK_STATUS   = TRUE
     # reset
     INF Platform/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
     INF Platform/CIX/Sky1/Drivers/S3SaveStateDxe/S3SaveStateDxe.inf
-    INF Silicon/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
+    INF Platform/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
 !if $(STMM_SUPPORT) == TRUE
     INF Platform/CIX/Sky1/Drivers/MmCommunicationDxe/ArmMmCommunication.inf
 !endif
