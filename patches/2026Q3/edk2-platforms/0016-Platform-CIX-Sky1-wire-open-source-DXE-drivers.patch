@@ -1,0 +1,167 @@
+diff --git a/Platform/CIX/Sky1/Sky1Common.dsc.inc b/Platform/CIX/Sky1/Sky1Common.dsc.inc
+index c4c7c18..04d559d 100644
+--- a/Platform/CIX/Sky1/Sky1Common.dsc.inc
++++ b/Platform/CIX/Sky1/Sky1Common.dsc.inc
+@@ -199,7 +199,7 @@
+   NetLib|NetworkPkg/Library/DxeNetLib/DxeNetLib.inf
+ 
+ !if $(SOC_GOP_ENABLE) == TRUE
+-  DpuDxe|Silicon/CIX/Sky1/Drivers/DpuDxe/DpuDxe.inf
++  DpuDxe|Platform/CIX/Sky1/Drivers/DpuDxe/DpuDxe.inf
+   DisplayLib|Silicon/CIX/Sky1/Library/DisplayLib/DisplayLib.inf
+ !endif
+ 
+@@ -698,7 +698,7 @@
+ !if $(TOKEN_SETUP_SUPPORT) == TRUE
+   Platform/CIX/Sky1/Drivers/PlatformSetupVariableInitDxe/PlatformSetupVariableInitDxe.inf
+ !endif
+-  Silicon/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
++  Platform/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
+   Platform/CIX/Sky1/Drivers/PlatformDxe/PlatformDxe.inf
+   # Platform/CIX/Sky1/Drivers/SampleCodeDxe/SampleCodeDxe.inf
+ !if $(STMM_SUPPORT) == TRUE
+@@ -733,7 +733,7 @@
+   Platform/CIX/Sky1/Drivers/EfuseOemKeyDxe/EfuseOemKeyDxe.inf
+ !endif
+ !if $(PCIE_HOST_ENABLE) == TRUE
+-  Silicon/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
++  Platform/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
+ !endif
+ !if $(SECURE_BOOT_ENABLE) == TRUE
+   MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {
+@@ -902,7 +902,7 @@
+ 
+   # GMAC
+ !if $(SOC_GMAC_ENABLE) == TRUE
+-  Silicon/CIX/Sky1/Drivers/GmacSnpDxe/GmacSnpDxe.inf
++  Platform/CIX/Sky1/Drivers/GmacSnpDxe/GmacSnpDxe.inf
+ !endif
+ 
+ !if $(SOC_HDA_ENABLE) == TRUE
+@@ -920,12 +920,12 @@
+ !endif
+ 
+ !if $(SOC_GOP_ENABLE) == TRUE
+-  Silicon/CIX/Sky1/Drivers/DpuDxe/DpuDxe.inf {
++  Platform/CIX/Sky1/Drivers/DpuDxe/DpuDxe.inf {
+     <LibraryClasses>
+        DisplayLib|Silicon/CIX/Sky1/Library/DisplayLib/DisplayLib.inf
+   }
+ 
+-  Silicon/CIX/Sky1/Drivers/LcdGraphicsOutputDxe/LcdGraphicsOutputDxe.inf {
++  Platform/CIX/Sky1/Drivers/LcdGraphicsOutputDxe/LcdGraphicsOutputDxe.inf {
+     <LibraryClasses>
+       DisplayLib|Silicon/CIX/Sky1/Library/DisplayLib/DisplayLib.inf
+   }
+@@ -948,18 +948,18 @@
+   # SCMI Driver
+   Platform/CIX/Sky1/Drivers/ArmScmiDxe/ArmScmiDxe.inf
+   # reset
+-  Silicon/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
++  Platform/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
+   # clock
+   !if $(DIAGS_KERNEL_ENABLE) == TRUE
+     CixDiagsKernelPkg/Sky1/Drivers/ClockDxe/ClockDxe.inf
+   !else
+-    Silicon/CIX/Sky1/Drivers/ClockDxe/ClockDxe.inf
++    Platform/CIX/Sky1/Drivers/ClockDxe/ClockDxe.inf
+   !endif
+   # power
+ !if $(DIAGS_KERNEL_ENABLE) == TRUE
+   CixDiagsKernelPkg/Sky1/Drivers/PowerDxe/PowerDxe.inf
+ !else
+-  Silicon/CIX/Sky1/Drivers/PowerDxe/PowerDxe.inf
++  Platform/CIX/Sky1/Drivers/PowerDxe/PowerDxe.inf
+ !endif
+ !if $(SETUP_DEBUG_CFG_ENABLE) == TRUE
+   Platform/CIX/Sky1/Drivers/DebugConfigDxe/DebugConfigDxe.inf
+@@ -1049,10 +1049,10 @@ ShellPkg/DynamicCommand/HttpDynamicCommand/HttpDynamicCommand.inf {
+ !endif
+ 
+ !if $(I2S_MC_SUPPORT) == TRUE
+-  Silicon/CIX/Sky1/Drivers/I2sDxe/I2sDxe.inf
++  Platform/CIX/Sky1/Drivers/I2sDxe/I2sDxe.inf
+ !endif
+ 
+-  Silicon/CIX/Sky1/Drivers/ArmPsciMpServicesDxe/ArmPsciMpServicesDxe.inf
++  Platform/CIX/Sky1/Drivers/ArmPsciMpServicesDxe/ArmPsciMpServicesDxe.inf
+   # Platform/CIX/Sky1/Drivers/ScmiRuntimeDxe/ScmiRuntimeDxe.inf
+ !if $(POWER_BUTTON_ENABLE) == TRUE
+   Platform/CIX/Sky1/Drivers/PowerButtonDxe/PowerButtonDxe.inf
+diff --git a/Platform/CIX/Sky1/Sky1Common.fdf.inc b/Platform/CIX/Sky1/Sky1Common.fdf.inc
+index c3fe7cb..23c4b98 100644
+--- a/Platform/CIX/Sky1/Sky1Common.fdf.inc
++++ b/Platform/CIX/Sky1/Sky1Common.fdf.inc
+@@ -26,7 +26,7 @@
+ !if $(TOKEN_SETUP_SUPPORT) == TRUE
+   INF Platform/CIX/Sky1/Drivers/PlatformSetupVariableInitDxe/PlatformSetupVariableInitDxe.inf
+ !endif
+-  INF Silicon/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
++  INF Platform/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
+   INF Platform/CIX/Sky1/Drivers/PlatformDxe/PlatformDxe.inf
+   INF MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf
+   INF Silicon/CIX/Sky1/Drivers/RngDxe/RngDxe.inf
+@@ -38,17 +38,17 @@
+ !if $(DIAGS_KERNEL_ENABLE) == TRUE
+   INF CixDiagsKernelPkg/Sky1/Drivers/PowerDxe/PowerDxe.inf
+ !else
+-  INF Silicon/CIX/Sky1/Drivers/PowerDxe/PowerDxe.inf
++  INF Platform/CIX/Sky1/Drivers/PowerDxe/PowerDxe.inf
+ !endif
+   # clock
+   !if $(DIAGS_KERNEL_ENABLE) == TRUE
+     INF CixDiagsKernelPkg/Sky1/Drivers/ClockDxe/ClockDxe.inf
+   !else
+-    INF Silicon/CIX/Sky1/Drivers/ClockDxe/ClockDxe.inf
++    INF Platform/CIX/Sky1/Drivers/ClockDxe/ClockDxe.inf
+   !endif
+ !endif
+   # reset
+-  INF Silicon/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
++  INF Platform/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
+ 
+ !if $(SOC_CDNSP_ENABLE) == TRUE || $(SOC_CDNSP_HOST_ENABLE) == TRUE
+   INF Silicon/CIX/Sky1/Drivers/TypecPhyDxe/TypecPhyDxe.inf
+@@ -107,7 +107,7 @@
+   }
+ !endif
+ !if $(PCIE_HOST_ENABLE) == TRUE
+-  INF Silicon/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
++  INF Platform/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
+ !endif
+ !if $(SECURE_BOOT_ENABLE) == TRUE
+ !include ArmPlatformPkg/SecureBootDefaultKeys.fdf.inc
+@@ -157,7 +157,7 @@
+   INF Silicon/CIX/Sky1/Drivers/GpioInterruptDxe/GpioInterruptDxe.inf
+ !endif
+ !if $(SOC_GMAC_ENABLE) == TRUE
+-  INF Silicon/CIX/Sky1/Drivers/GmacSnpDxe/GmacSnpDxe.inf
++  INF Platform/CIX/Sky1/Drivers/GmacSnpDxe/GmacSnpDxe.inf
+ !endif
+ !if $(DTB_UPDATE_ENABLE) == TRUE
+   INF Platform/CIX/Sky1/Drivers/DtbUpdateDxe/DtbUpdateDxe.inf
+@@ -193,8 +193,8 @@
+   # GOP Support
+   #
+ 
+-  INF Silicon/CIX/Sky1/Drivers/DpuDxe/DpuDxe.inf
+-  INF Silicon/CIX/Sky1/Drivers/LcdGraphicsOutputDxe/LcdGraphicsOutputDxe.inf
++  INF Platform/CIX/Sky1/Drivers/DpuDxe/DpuDxe.inf
++  INF Platform/CIX/Sky1/Drivers/LcdGraphicsOutputDxe/LcdGraphicsOutputDxe.inf
+ 
+   #
+   # TianoCore logo (splash screen)
+@@ -374,11 +374,11 @@
+   INF MdeModulePkg/Application/VariableInfo/VariableInfo.inf
+ !endif
+ !if $(I2S_MC_SUPPORT) == TRUE
+-  INF Silicon/CIX/Sky1/Drivers/I2sDxe/I2sDxe.inf
++  INF Platform/CIX/Sky1/Drivers/I2sDxe/I2sDxe.inf
+ !endif
+   # INF Platform/CIX/Sky1/Drivers/ScmiRuntimeDxe/ScmiRuntimeDxe.inf
+ !if $(PI_TEST_SUPPORT) == TRUE
+-  INF Silicon/CIX/Sky1/Drivers/ArmPsciMpServicesDxe/ArmPsciMpServicesDxe.inf
++  INF Platform/CIX/Sky1/Drivers/ArmPsciMpServicesDxe/ArmPsciMpServicesDxe.inf
+ !endif
+ 
+ !if $(DTPM_SUPPORT) == TRUE || $(FTPM_SUPPORT) == TRUE
