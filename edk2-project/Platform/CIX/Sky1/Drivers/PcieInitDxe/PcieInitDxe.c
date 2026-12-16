@@ -173,30 +173,35 @@ FindNextPcieDevice (
   IN OUT UINT32  *PciAddressPack
   )
 {
-  UINT8   Bus;
-  UINT8   Device;
-  UINT8   Function;
-  UINT16  VendorId;
-  UINT8   CapOffset;
-  UINT64  Address;
+  UINT8    Bus;
+  UINT8    Device;
+  UINT8    Function;
+  UINT16   VendorId;
+  UINT8    CapOffset;
+  UINT64   Address;
+  BOOLEAN  Advance;
 
   Bus      = (UINT8)((*PciAddressPack >> 8) & 0xFF);
   Device   = (UINT8)((*PciAddressPack >> 16) & 0x1F);
   Function = (UINT8)((*PciAddressPack >> 21) & 0x07);
+  Advance  = ((*PciAddressPack >> 24) != 0);
 
   while (TRUE) {
+    if (Advance) {
+      Function++;
+      if (Function >= 8) {
+        Function = 0;
+        Device++;
+        if (Device >= 32) {
+          return FALSE;
+        }
+      }
+    }
+    Advance = TRUE;
+
     if (HeaderType == 1) {
       // Bridge/Root Port: only examine device 0
       if (Device > 0 || Function > 0) {
-        return FALSE;
-      }
-    }
-
-    Function++;
-    if (Function >= 8) {
-      Function = 0;
-      Device++;
-      if (Device >= 32) {
         return FALSE;
       }
     }

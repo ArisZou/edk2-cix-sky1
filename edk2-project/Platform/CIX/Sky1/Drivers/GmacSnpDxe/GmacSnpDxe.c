@@ -526,6 +526,10 @@ GmacSnpExitBootServicesHandler (
     return;
   }
 
+  if (Instance->Mode.State != EfiSimpleNetworkInitialized) {
+    return;
+  }
+
   /* Halt TX/RX DMA and MAC TX/RX before OS reclaims BootServices memory. */
   MmioAnd32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TX_CTRL), ~GMAC_DMA_CH_TX_START);
   MmioAnd32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RX_CTRL), ~GMAC_DMA_CH_RX_START);
@@ -669,57 +673,64 @@ GmacSnpInitialize (
   DescSize = sizeof (GMAC_DMA_DESC) * DESC_RING_SIZE;
   NumberOfPages = EFI_SIZE_TO_PAGES (DescSize);
 
-  // Allocate Tx Ring
-  Status = DmaAllocateBuffer (
-             AllocateAnyPages,
-             EfiBootServicesData,
-             NumberOfPages,
-             (VOID **)&Instance->TxRing
-             );
+  // Allocate Tx Ring (< 4 GiB so 32-bit DMA descriptor list registers are safe)
+  Instance->TxRingPhys = 0xFFFFFFFFULL;
+  Status = gBS->AllocatePages (
+                  AllocateMaxAddress,
+                  EfiBootServicesData,
+                  NumberOfPages,
+                  &Instance->TxRingPhys
+                  );
   if (EFI_ERROR (Status)) {
     return Status;
   }
 
-  Instance->TxRingPhys = (PHYSICAL_ADDRESS)(UINTN)Instance->TxRing;
+  Instance->TxRing = (GMAC_DMA_DESC *)(UINTN)Instance->TxRingPhys;
   ZeroMem (Instance->TxRing, DescSize);
 
-  // Allocate Rx Ring
-  Status = DmaAllocateBuffer (
-             AllocateAnyPages,
-             EfiBootServicesData,
-             NumberOfPages,
-             (VOID **)&Instance->RxRing
-             );
+  // Allocate Rx Ring (< 4 GiB)
+  Instance->RxRingPhys = 0xFFFFFFFFULL;
+  Status = gBS->AllocatePages (
+                  AllocateMaxAddress,
+                  EfiBootServicesData,
+                  NumberOfPages,
+                  &Instance->RxRingPhys
+                  );
   if (EFI_ERROR (Status)) {
-    DmaFreeBuffer (NumberOfPages, Instance->TxRing);
-    Instance->TxRing = NULL;
+    gBS->FreePages (Instance->TxRingPhys, NumberOfPages);
+    Instance->TxRing     = NULL;
+    Instance->TxRingPhys = 0;
     return Status;
   }
 
-  Instance->RxRingPhys = (PHYSICAL_ADDRESS)(UINTN)Instance->RxRing;
+  Instance->RxRing = (GMAC_DMA_DESC *)(UINTN)Instance->RxRingPhys;
   ZeroMem (Instance->RxRing, DescSize);
 
-  // Allocate Rx Buffers
+  // Allocate Rx Buffers (< 4 GiB)
   for (Index = 0; Index < DESC_RING_SIZE; Index++) {
-    Status = DmaAllocateBuffer (
-               AllocateAnyPages,
-               EfiBootServicesData,
-               EFI_SIZE_TO_PAGES (RX_BUFFER_SIZE),
-               &Instance->RxBuffers[Index]
-               );
+    Instance->RxBuffersPhys[Index] = 0xFFFFFFFFULL;
+    Status = gBS->AllocatePages (
+                    AllocateMaxAddress,
+                    EfiBootServicesData,
+                    EFI_SIZE_TO_PAGES (RX_BUFFER_SIZE),
+                    &Instance->RxBuffersPhys[Index]
+                    );
     if (EFI_ERROR (Status)) {
       while (Index > 0) {
         Index--;
-        DmaFreeBuffer (EFI_SIZE_TO_PAGES (RX_BUFFER_SIZE), Instance->RxBuffers[Index]);
-        Instance->RxBuffers[Index] = NULL;
+        gBS->FreePages (Instance->RxBuffersPhys[Index], EFI_SIZE_TO_PAGES (RX_BUFFER_SIZE));
+        Instance->RxBuffers[Index]     = NULL;
+        Instance->RxBuffersPhys[Index] = 0;
       }
-      DmaFreeBuffer (NumberOfPages, Instance->RxRing);
-      Instance->RxRing = NULL;
-      DmaFreeBuffer (NumberOfPages, Instance->TxRing);
-      Instance->TxRing = NULL;
+      gBS->FreePages (Instance->RxRingPhys, NumberOfPages);
+      Instance->RxRing     = NULL;
+      Instance->RxRingPhys = 0;
+      gBS->FreePages (Instance->TxRingPhys, NumberOfPages);
+      Instance->TxRing     = NULL;
+      Instance->TxRingPhys = 0;
       return Status;
     }
-    Instance->RxBuffersPhys[Index] = (PHYSICAL_ADDRESS)(UINTN)Instance->RxBuffers[Index];
+    Instance->RxBuffers[Index] = (VOID *)(UINTN)Instance->RxBuffersPhys[Index];
   }
 
   GmacProgramDmaAndMac (Instance);
@@ -791,19 +802,22 @@ GmacSnpShutdown (
 
   for (Index = 0; Index < DESC_RING_SIZE; Index++) {
     if (Instance->RxBuffers[Index] != NULL) {
-      DmaFreeBuffer (EFI_SIZE_TO_PAGES (RX_BUFFER_SIZE), Instance->RxBuffers[Index]);
-      Instance->RxBuffers[Index] = NULL;
+      gBS->FreePages (Instance->RxBuffersPhys[Index], EFI_SIZE_TO_PAGES (RX_BUFFER_SIZE));
+      Instance->RxBuffers[Index]     = NULL;
+      Instance->RxBuffersPhys[Index] = 0;
     }
   }
 
   if (Instance->RxRing != NULL) {
-    DmaFreeBuffer (EFI_SIZE_TO_PAGES (sizeof (GMAC_DMA_DESC) * DESC_RING_SIZE), Instance->RxRing);
-    Instance->RxRing = NULL;
+    gBS->FreePages (Instance->RxRingPhys, EFI_SIZE_TO_PAGES (sizeof (GMAC_DMA_DESC) * DESC_RING_SIZE));
+    Instance->RxRing     = NULL;
+    Instance->RxRingPhys = 0;
   }
 
   if (Instance->TxRing != NULL) {
-    DmaFreeBuffer (EFI_SIZE_TO_PAGES (sizeof (GMAC_DMA_DESC) * DESC_RING_SIZE), Instance->TxRing);
-    Instance->TxRing = NULL;
+    gBS->FreePages (Instance->TxRingPhys, EFI_SIZE_TO_PAGES (sizeof (GMAC_DMA_DESC) * DESC_RING_SIZE));
+    Instance->TxRing     = NULL;
+    Instance->TxRingPhys = 0;
   }
 
   Instance->Mode.State = EfiSimpleNetworkStarted;

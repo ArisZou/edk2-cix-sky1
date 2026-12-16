@@ -1842,6 +1842,9 @@ EdpConnectorInit (
   ConnPriv->MaxLinkRate   = ConnPriv->Dpcd[1];
   LinkInfo->LinkRate      = ConnPriv->Dpcd[1];
   ConnPriv->MaxLaneCount  = ConnPriv->Dpcd[2] & 0x1FU;
+  if (ConnPriv->MaxLaneCount > 4U) {
+    ConnPriv->MaxLaneCount = 4U;
+  }
   ConnPriv->EnhancedFrame = (ConnPriv->Dpcd[0] >= 0x11U) && ((ConnPriv->Dpcd[2] & 0x80U) != 0U);
   ConnPriv->PanelQuirk    = ((ConnPriv->Dpcd[0x0DU] >> 3) & 1U) != 0U;
 
@@ -2632,6 +2635,10 @@ UsbDpConnectorInit (
   } else {
     ConnPriv->MaxLaneCount = ConnPriv->TypecLaneCount;
     ConnPriv->MaxLinkRate  = (ConnPriv->TypecLaneCount == 2U) ? 20U : 10U;
+  }
+
+  if (ConnPriv->MaxLaneCount > 4U) {
+    ConnPriv->MaxLaneCount = 4U;
   }
 
   LinkInfo->LinkRate      = ConnPriv->MaxLinkRate;

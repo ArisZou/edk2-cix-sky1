@@ -140,32 +140,36 @@ AudioPowerAndClockInit (
   EFI_STATUS  Status;
 
   Status = gBS->LocateProtocol (&gCixPowerProtocolGuid, NULL, (VOID **)&Dev->PowerProtocol);
-  if (!EFI_ERROR (Status) && (Dev->PowerProtocol != NULL)) {
-    Status = Dev->PowerProtocol->PowerDomainPowerOn (PD_AUDIO);
-    if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_WARN, "%a: PowerDomainPowerOn(PD_AUDIO) failed: %r\n", __func__, Status));
-    }
-  } else {
-    DEBUG ((DEBUG_WARN, "%a: Locate CixPower Protocol failed: %r\n", __func__, Status));
+  if (EFI_ERROR (Status) || (Dev->PowerProtocol == NULL)) {
+    DEBUG ((DEBUG_ERROR, "%a: Locate CixPower Protocol failed: %r\n", __func__, Status));
+    return EFI_ERROR (Status) ? Status : EFI_NOT_FOUND;
+  }
+
+  Status = Dev->PowerProtocol->PowerDomainPowerOn (PD_AUDIO);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "%a: PowerDomainPowerOn(PD_AUDIO) failed: %r\n", __func__, Status));
+    return Status;
   }
 
   Status = gBS->LocateProtocol (&gCixClockProtocolGuid, NULL, (VOID **)&Dev->ClockProtocol);
-  if (!EFI_ERROR (Status) && (Dev->ClockProtocol != NULL)) {
-    Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK0);
-    Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK1);
-    Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK4);
-    Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK5);
-  } else {
-    DEBUG ((DEBUG_WARN, "%a: Locate CixClock Protocol failed: %r\n", __func__, Status));
+  if (EFI_ERROR (Status) || (Dev->ClockProtocol == NULL)) {
+    DEBUG ((DEBUG_ERROR, "%a: Locate CixClock Protocol failed: %r\n", __func__, Status));
+    return EFI_ERROR (Status) ? Status : EFI_NOT_FOUND;
   }
 
+  Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK0);
+  Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK1);
+  Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK4);
+  Dev->ClockProtocol->ClockEnable (CLK_TREE_AUDIO_CLK5);
+
   Status = gBS->LocateProtocol (&gCixResetProtocolGuid, NULL, (VOID **)&Dev->ResetProtocol);
-  if (!EFI_ERROR (Status) && (Dev->ResetProtocol != NULL)) {
-    Dev->ResetProtocol->ResetDeassert (AUDIO_RCSU_RESET_N);
-    Dev->ResetProtocol->ResetDeassert (AUDIO_I2S0_SW_RESET_N + Dev->I2sId);
-  } else {
-    DEBUG ((DEBUG_WARN, "%a: Locate CixReset Protocol failed: %r\n", __func__, Status));
+  if (EFI_ERROR (Status) || (Dev->ResetProtocol == NULL)) {
+    DEBUG ((DEBUG_ERROR, "%a: Locate CixReset Protocol failed: %r\n", __func__, Status));
+    return EFI_ERROR (Status) ? Status : EFI_NOT_FOUND;
   }
+
+  Dev->ResetProtocol->ResetDeassert (AUDIO_RCSU_RESET_N);
+  Dev->ResetProtocol->ResetDeassert (AUDIO_I2S0_SW_RESET_N + Dev->I2sId);
 
   /* Configure Audio subsystem local RCSU address remap */
   MmioWrite32 ((UINTN)(AUDIO_LOCAL_RCSU_BASE + AUDIO_LOCAL_RCSU_OUT_ADDR_REMAP), 0x20000000U);
@@ -401,7 +405,11 @@ I2sDxeEntryPoint (
   Dev->ConfigData.IsMaster          = TRUE;
 
   // Power on Audio domain, enable Audio clocks and deassert I2S reset
-  AudioPowerAndClockInit (Dev);
+  Status = AudioPowerAndClockInit (Dev);
+  if (EFI_ERROR (Status)) {
+    FreePool (Dev);
+    return Status;
+  }
 
   // Configure I2S pinmux routing
   Sky1PinMuxConfig (mSky1I2sPinMuxTable, ARRAY_SIZE (mSky1I2sPinMuxTable));
