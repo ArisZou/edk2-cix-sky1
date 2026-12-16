@@ -9,6 +9,7 @@
 #include <Uefi.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/DmaLib.h>
@@ -21,6 +22,10 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/DriverBinding.h>
 #include <Protocol/NonDiscoverableDevice.h>
+#include <Protocol/ClockId.h>
+#include <Protocol/ResetId.h>
+#include <Protocol/ConfigParamsManageProtocol.h>
+#include <MemoryMap.h>
 
 #define SNP_DRIVER_SIGNATURE  SIGNATURE_32('s', 'n', 'd', 's')
 
@@ -38,9 +43,36 @@
 #define   GMAC_PKT_FILTER_RA             BIT31
 
 #define GMAC_MAC_MDIO_ADDR               0x0200
+#define   GMAC_MDIO_ADDR_GB              BIT0
+#define   GMAC_MDIO_ADDR_GOC_WRITE       (0x1U << 2)
+#define   GMAC_MDIO_ADDR_GOC_READ        (0x3U << 2)
+#define   GMAC_MDIO_ADDR_CR_250_300      (0x5U << 8)
+#define   GMAC_MDIO_ADDR_RDA_SHIFT       16
+#define   GMAC_MDIO_ADDR_PA_SHIFT        21
 #define GMAC_MAC_MDIO_DATA               0x0204
+#define   GMAC_MDIO_DATA_MASK            0xFFFFU
 #define GMAC_MAC_ADDR0_HIGH              0x0300
 #define GMAC_MAC_ADDR0_LOW               0x0304
+
+/* IEEE 802.3 MII PHY registers */
+#define MII_BMCR                         0x00
+#define MII_BMSR                         0x01
+#define   MII_BMSR_LSTATUS               BIT2
+#define MII_PHYSID1                      0x02
+#define MII_PHYSID2                      0x03
+#define MII_ADVERTISE                    0x04
+#define MII_LPA                          0x05
+#define   MII_LPA_100FULL                BIT8
+#define   MII_LPA_100HALF                BIT7
+#define   MII_LPA_10FULL                 BIT6
+#define   MII_LPA_10HALF                 BIT5
+#define MII_CTRL1000                     0x09
+#define MII_STAT1000                     0x0A
+#define   MII_STAT1000_1000FULL          BIT11
+#define   MII_STAT1000_1000HALF          BIT10
+
+#define GMAC_MAX_PHY_ADDR                32
+#define GMAC_MDIO_TIMEOUT_US             10000
 
 #define GMAC_DMA_MODE                    0x1000
 #define   GMAC_DMA_MODE_SWR              BIT0
@@ -96,18 +128,26 @@ typedef struct {
   GMAC_DEVICE_PATH               DevicePath;
 
   EFI_PHYSICAL_ADDRESS           MacBase;
+  BOOLEAN                        IsGmac1;
+  BOOLEAN                        InstalledDevicePath;
+  EFI_EVENT                      ExitBootServicesEvent;
+
+  CIX_CLOCK_PROTOCOL             *ClockProtocol;
+  CIX_RESET_PROTOCOL             *ResetProtocol;
+
+  BOOLEAN                        PhyDetected;
+  UINT8                          PhyAddr;
+  UINT32                         LinkSpeedMbps;
+  BOOLEAN                        FullDuplex;
 
   GMAC_DMA_DESC                  *TxRing;
   PHYSICAL_ADDRESS               TxRingPhys;
-  VOID                           *TxRingMap;
 
   GMAC_DMA_DESC                  *RxRing;
   PHYSICAL_ADDRESS               RxRingPhys;
-  VOID                           *RxRingMap;
 
   VOID                           *RxBuffers[DESC_RING_SIZE];
   PHYSICAL_ADDRESS               RxBuffersPhys[DESC_RING_SIZE];
-  VOID                           *RxBuffersMap[DESC_RING_SIZE];
 
   UINT32                         TxCurrent;
   UINT32                         RxCurrent;
@@ -166,6 +206,341 @@ GmacWriteMacAddress (
 
 STATIC
 EFI_STATUS
+GmacClkRstInit (
+  IN GMAC_SNP_INSTANCE  *Instance
+  )
+{
+  EFI_STATUS  Status;
+  UINT32      Index;
+  UINT32      SwResetBase;
+
+  if (Instance->ResetProtocol == NULL) {
+    Status = gBS->LocateProtocol (&gCixResetProtocolGuid, NULL, (VOID **)&Instance->ResetProtocol);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_WARN, "%a: locate gCixResetProtocolGuid failed: %r\n", __func__, Status));
+    }
+  }
+
+  if (Instance->ClockProtocol == NULL) {
+    Status = gBS->LocateProtocol (&gCixClockProtocolGuid, NULL, (VOID **)&Instance->ClockProtocol);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_WARN, "%a: locate gCixClockProtocolGuid failed: %r\n", __func__, Status));
+    }
+  }
+
+  if (Instance->ResetProtocol != NULL) {
+    Instance->ResetProtocol->ResetDeassert (GMAC_RCSU_RESET_N);
+    Instance->ResetProtocol->ResetDeassert (Instance->IsGmac1 ? GMAC1_RST_N : GMAC0_RST_N);
+  }
+
+  if (Instance->ClockProtocol != NULL) {
+    if (Instance->IsGmac1) {
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC1_ACLK);
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC1_PCLK);
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC1_DIV_TXCLK);
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC1_RGMII0_TXCLK);
+      Instance->ClockProtocol->RateSet (CLK_TREE_GMAC1_DIV_ACLK, 250000000ULL);
+      Instance->ClockProtocol->RateSet (CLK_TREE_GMAC1_DIV_TXCLK, 125000000ULL);
+    } else {
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC0_ACLK);
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC0_PCLK);
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC0_DIV_TXCLK);
+      Instance->ClockProtocol->ClockEnable (CLK_TREE_GMAC0_RGMII0_TXCLK);
+      Instance->ClockProtocol->RateSet (CLK_TREE_GMAC0_DIV_ACLK, 250000000ULL);
+      Instance->ClockProtocol->RateSet (CLK_TREE_GMAC0_DIV_TXCLK, 125000000ULL);
+    }
+  }
+
+  if (Instance->ResetProtocol != NULL) {
+    SwResetBase = Instance->IsGmac1 ? GMAC_GMAC1_SW_ARESET_N : GMAC_GMAC0_SW_ARESET_N;
+    for (Index = 0; Index < 7; Index++) {
+      Instance->ResetProtocol->ResetDeassert (SwResetBase + Index);
+    }
+  }
+
+  return EFI_SUCCESS;
+}
+
+STATIC
+VOID
+GmacClkRstShutdown (
+  IN GMAC_SNP_INSTANCE  *Instance
+  )
+{
+  UINT32  Index;
+  UINT32  SwResetBase;
+
+  if (Instance->ResetProtocol != NULL) {
+    SwResetBase = Instance->IsGmac1 ? GMAC_GMAC1_SW_ARESET_N : GMAC_GMAC0_SW_ARESET_N;
+    for (Index = 7; Index > 0; Index--) {
+      Instance->ResetProtocol->ResetAssert (SwResetBase + Index - 1);
+    }
+    Instance->ResetProtocol->ResetAssert (Instance->IsGmac1 ? GMAC1_RST_N : GMAC0_RST_N);
+  }
+
+  if (Instance->ClockProtocol != NULL) {
+    if (Instance->IsGmac1) {
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC1_RGMII0_TXCLK);
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC1_DIV_TXCLK);
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC1_PCLK);
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC1_ACLK);
+    } else {
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC0_RGMII0_TXCLK);
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC0_DIV_TXCLK);
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC0_PCLK);
+      Instance->ClockProtocol->ClockDisable (CLK_TREE_GMAC0_ACLK);
+    }
+  }
+}
+
+STATIC
+EFI_STATUS
+GmacMdioRead (
+  IN  GMAC_SNP_INSTANCE  *Instance,
+  IN  UINT8              PhyAddr,
+  IN  UINT8              RegAddr,
+  OUT UINT16             *Value
+  )
+{
+  UINT32  Timeout;
+  UINT32  RegVal;
+
+  if (Value == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Timeout = GMAC_MDIO_TIMEOUT_US;
+  while ((MmioRead32 ((UINTN)(Instance->MacBase + GMAC_MAC_MDIO_ADDR)) & GMAC_MDIO_ADDR_GB) && (Timeout > 0)) {
+    MicroSecondDelay (1);
+    Timeout--;
+  }
+  if (Timeout == 0) {
+    return EFI_TIMEOUT;
+  }
+
+  RegVal = ((UINT32)(PhyAddr & 0x1F) << GMAC_MDIO_ADDR_PA_SHIFT) |
+           ((UINT32)(RegAddr & 0x1F) << GMAC_MDIO_ADDR_RDA_SHIFT) |
+           GMAC_MDIO_ADDR_CR_250_300 |
+           GMAC_MDIO_ADDR_GOC_READ |
+           GMAC_MDIO_ADDR_GB;
+  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_MAC_MDIO_ADDR), RegVal);
+
+  Timeout = GMAC_MDIO_TIMEOUT_US;
+  while ((MmioRead32 ((UINTN)(Instance->MacBase + GMAC_MAC_MDIO_ADDR)) & GMAC_MDIO_ADDR_GB) && (Timeout > 0)) {
+    MicroSecondDelay (1);
+    Timeout--;
+  }
+  if (Timeout == 0) {
+    return EFI_TIMEOUT;
+  }
+
+  *Value = (UINT16)(MmioRead32 ((UINTN)(Instance->MacBase + GMAC_MAC_MDIO_DATA)) & GMAC_MDIO_DATA_MASK);
+  return EFI_SUCCESS;
+}
+
+STATIC
+VOID
+GmacPhyDetect (
+  IN GMAC_SNP_INSTANCE  *Instance
+  )
+{
+  UINT8   Addr;
+  UINT16  Id1;
+  UINT16  Id2;
+
+  Instance->PhyDetected = FALSE;
+  for (Addr = 0; Addr < GMAC_MAX_PHY_ADDR; Addr++) {
+    if (!EFI_ERROR (GmacMdioRead (Instance, Addr, MII_PHYSID1, &Id1)) &&
+        !EFI_ERROR (GmacMdioRead (Instance, Addr, MII_PHYSID2, &Id2))) {
+      if ((Id1 != 0xFFFF) && (Id1 != 0x0000) && (Id2 != 0xFFFF) && (Id2 != 0x0000)) {
+        Instance->PhyAddr     = Addr;
+        Instance->PhyDetected = TRUE;
+        DEBUG ((DEBUG_INFO, "GMAC: PHY detected at addr 0x%02x (ID1=0x%04x ID2=0x%04x)\n", Addr, Id1, Id2));
+        return;
+      }
+    }
+  }
+
+  DEBUG ((DEBUG_WARN, "GMAC: no Ethernet PHY detected on MDIO\n"));
+}
+
+STATIC
+VOID
+GmacPhyUpdateLink (
+  IN GMAC_SNP_INSTANCE  *Instance
+  )
+{
+  EFI_STATUS  Status;
+  UINT16      Bmsr;
+  UINT16      Lpa;
+  UINT16      Adv;
+  UINT16      Stat1000;
+  UINT16      Ctrl1000;
+  UINT32      Speed;
+  BOOLEAN     FullDuplex;
+  UINT32      MacCfg;
+  UINT64      TxClkRate;
+
+  if (!Instance->PhyDetected) {
+    Instance->Mode.MediaPresent = FALSE;
+    return;
+  }
+
+  /* BMSR link status bit is latching-low; read twice for live state. */
+  Status = GmacMdioRead (Instance, Instance->PhyAddr, MII_BMSR, &Bmsr);
+  if (EFI_ERROR (Status)) {
+    Instance->Mode.MediaPresent = FALSE;
+    return;
+  }
+  Status = GmacMdioRead (Instance, Instance->PhyAddr, MII_BMSR, &Bmsr);
+  if (EFI_ERROR (Status) || ((Bmsr & MII_BMSR_LSTATUS) == 0)) {
+    Instance->Mode.MediaPresent = FALSE;
+    return;
+  }
+
+  Instance->Mode.MediaPresent = TRUE;
+
+  Speed      = 1000;
+  FullDuplex = TRUE;
+  if (!EFI_ERROR (GmacMdioRead (Instance, Instance->PhyAddr, MII_CTRL1000, &Ctrl1000)) &&
+      !EFI_ERROR (GmacMdioRead (Instance, Instance->PhyAddr, MII_STAT1000, &Stat1000))) {
+    if (((Ctrl1000 & BIT9) && (Stat1000 & MII_STAT1000_1000FULL)) ||
+        ((Ctrl1000 & BIT8) && (Stat1000 & MII_STAT1000_1000HALF))) {
+      Speed      = 1000;
+      FullDuplex = (Stat1000 & MII_STAT1000_1000FULL) != 0;
+      goto ApplyConfig;
+    }
+  }
+
+  if (!EFI_ERROR (GmacMdioRead (Instance, Instance->PhyAddr, MII_ADVERTISE, &Adv)) &&
+      !EFI_ERROR (GmacMdioRead (Instance, Instance->PhyAddr, MII_LPA, &Lpa))) {
+    UINT16 Common = Adv & Lpa;
+    if (Common & MII_LPA_100FULL) {
+      Speed      = 100;
+      FullDuplex = TRUE;
+    } else if (Common & MII_LPA_100HALF) {
+      Speed      = 100;
+      FullDuplex = FALSE;
+    } else if (Common & MII_LPA_10FULL) {
+      Speed      = 10;
+      FullDuplex = TRUE;
+    } else if (Common & MII_LPA_10HALF) {
+      Speed      = 10;
+      FullDuplex = FALSE;
+    }
+  }
+
+ApplyConfig:
+  if ((Speed != Instance->LinkSpeedMbps) || (FullDuplex != Instance->FullDuplex)) {
+    Instance->LinkSpeedMbps = Speed;
+    Instance->FullDuplex    = FullDuplex;
+
+    MacCfg = MmioRead32 ((UINTN)(Instance->MacBase + GMAC_MAC_CONFIG));
+    MacCfg &= ~(GMAC_CONFIG_DM | GMAC_CONFIG_FES | GMAC_CONFIG_PS);
+    if (FullDuplex) {
+      MacCfg |= GMAC_CONFIG_DM;
+    }
+    if (Speed == 100) {
+      MacCfg |= GMAC_CONFIG_PS | GMAC_CONFIG_FES;
+      TxClkRate = 25000000ULL;
+    } else if (Speed == 10) {
+      MacCfg |= GMAC_CONFIG_PS;
+      TxClkRate = 2500000ULL;
+    } else {
+      TxClkRate = 125000000ULL;
+    }
+    MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_MAC_CONFIG), MacCfg);
+
+    if (Instance->ClockProtocol != NULL) {
+      Instance->ClockProtocol->RateSet (
+        Instance->IsGmac1 ? CLK_TREE_GMAC1_DIV_TXCLK : CLK_TREE_GMAC0_DIV_TXCLK,
+        TxClkRate
+        );
+    }
+  }
+}
+
+STATIC
+VOID
+GmacProgramDmaAndMac (
+  IN GMAC_SNP_INSTANCE  *Instance
+  )
+{
+  UINTN  Index;
+  UINTN  DescSize;
+
+  DescSize = sizeof (GMAC_DMA_DESC) * DESC_RING_SIZE;
+
+  for (Index = 0; Index < DESC_RING_SIZE; Index++) {
+    Instance->RxRing[Index].Des0 = (UINT32)Instance->RxBuffersPhys[Index];
+    Instance->RxRing[Index].Des1 = (UINT32)(Instance->RxBuffersPhys[Index] >> 32);
+    Instance->RxRing[Index].Des2 = 0;
+    Instance->RxRing[Index].Des3 = DESC_RX_OWN | DESC_RX_IOC | DESC_RX_BUF1V;
+
+    Instance->TxBuffers[Index]   = NULL;
+    Instance->TxRing[Index].Des0 = 0;
+    Instance->TxRing[Index].Des1 = 0;
+    Instance->TxRing[Index].Des2 = 0;
+    Instance->TxRing[Index].Des3 = 0;
+  }
+
+  WriteBackDataCacheRange (Instance->TxRing, DescSize);
+  WriteBackDataCacheRange (Instance->RxRing, DescSize);
+  MemoryFence ();
+
+  Instance->TxCurrent = 0;
+  Instance->RxCurrent = 0;
+
+  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TXDESC_LIST_ADDR), (UINT32)Instance->TxRingPhys);
+  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RXDESC_LIST_ADDR), (UINT32)Instance->RxRingPhys);
+  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TXDESC_RING_LEN), DESC_RING_SIZE - 1);
+  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RXDESC_RING_LEN), DESC_RING_SIZE - 1);
+
+  GmacWriteMacAddress (Instance, &Instance->Mode.CurrentAddress);
+
+  MmioOr32 (
+    (UINTN)(Instance->MacBase + GMAC_MAC_CONFIG),
+    GMAC_CONFIG_RE | GMAC_CONFIG_TE | GMAC_CONFIG_DM | GMAC_CONFIG_FES
+    );
+  MmioOr32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TX_CTRL), GMAC_DMA_CH_TX_START);
+  MmioOr32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RX_CTRL), GMAC_DMA_CH_RX_START);
+
+  MmioWrite32 (
+    (UINTN)(Instance->MacBase + GMAC_DMA_CH0_RXDESC_TAIL_PTR),
+    (UINT32)(Instance->RxRingPhys + DescSize)
+    );
+}
+
+STATIC
+VOID
+EFIAPI
+GmacSnpExitBootServicesHandler (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  GMAC_SNP_INSTANCE  *Instance;
+
+  Instance = (GMAC_SNP_INSTANCE *)Context;
+  if ((Instance == NULL) || (Instance->Signature != SNP_DRIVER_SIGNATURE)) {
+    return;
+  }
+
+  /* Halt TX/RX DMA and MAC TX/RX before OS reclaims BootServices memory. */
+  MmioAnd32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TX_CTRL), ~GMAC_DMA_CH_TX_START);
+  MmioAnd32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RX_CTRL), ~GMAC_DMA_CH_RX_START);
+  MmioAnd32 ((UINTN)(Instance->MacBase + GMAC_MAC_CONFIG), ~(GMAC_CONFIG_RE | GMAC_CONFIG_TE));
+  MmioWrite32 (
+    (UINTN)(Instance->MacBase + GMAC_DMA_CH0_STATUS),
+    GMAC_DMA_STATUS_TI | GMAC_DMA_STATUS_RI | GMAC_DMA_STATUS_NIS
+    );
+  MemoryFence ();
+
+  GmacClkRstShutdown (Instance);
+}
+
+STATIC
+EFI_STATUS
 GmacHwReset (
   IN GMAC_SNP_INSTANCE  *Instance
   )
@@ -204,6 +579,15 @@ GmacSnpStart (
   }
 
   if (Instance->Mode.State == EfiSimpleNetworkStopped) {
+    if (Instance->ExitBootServicesEvent == NULL) {
+      gBS->CreateEvent (
+             EVT_SIGNAL_EXIT_BOOT_SERVICES,
+             TPL_CALLBACK,
+             GmacSnpExitBootServicesHandler,
+             Instance,
+             &Instance->ExitBootServicesEvent
+             );
+    }
     Instance->Mode.State = EfiSimpleNetworkStarted;
     return EFI_SUCCESS;
   }
@@ -230,6 +614,11 @@ GmacSnpStop (
 
   if (Instance->Mode.State == EfiSimpleNetworkStopped) {
     return EFI_NOT_STARTED;
+  }
+
+  if (Instance->ExitBootServicesEvent != NULL) {
+    gBS->CloseEvent (Instance->ExitBootServicesEvent);
+    Instance->ExitBootServicesEvent = NULL;
   }
 
   Instance->Mode.State = EfiSimpleNetworkStopped;
@@ -265,6 +654,11 @@ GmacSnpInitialize (
 
   if (Instance->Mode.State != EfiSimpleNetworkStarted) {
     return EFI_NOT_STARTED;
+  }
+
+  Status = GmacClkRstInit (Instance);
+  if (EFI_ERROR (Status)) {
+    return Status;
   }
 
   Status = GmacHwReset (Instance);
@@ -314,45 +708,23 @@ GmacSnpInitialize (
                &Instance->RxBuffers[Index]
                );
     if (EFI_ERROR (Status)) {
+      while (Index > 0) {
+        Index--;
+        DmaFreeBuffer (EFI_SIZE_TO_PAGES (RX_BUFFER_SIZE), Instance->RxBuffers[Index]);
+        Instance->RxBuffers[Index] = NULL;
+      }
+      DmaFreeBuffer (NumberOfPages, Instance->RxRing);
+      Instance->RxRing = NULL;
+      DmaFreeBuffer (NumberOfPages, Instance->TxRing);
+      Instance->TxRing = NULL;
       return Status;
     }
     Instance->RxBuffersPhys[Index] = (PHYSICAL_ADDRESS)(UINTN)Instance->RxBuffers[Index];
-
-    Instance->RxRing[Index].Des0 = (UINT32)Instance->RxBuffersPhys[Index];
-    Instance->RxRing[Index].Des1 = (UINT32)(Instance->RxBuffersPhys[Index] >> 32);
-    Instance->RxRing[Index].Des2 = 0;
-    Instance->RxRing[Index].Des3 = DESC_RX_OWN | DESC_RX_IOC | DESC_RX_BUF1V;
   }
 
-  for (Index = 0; Index < DESC_RING_SIZE; Index++) {
-    Instance->TxBuffers[Index]   = NULL;
-    Instance->TxRing[Index].Des0 = 0;
-    Instance->TxRing[Index].Des1 = 0;
-    Instance->TxRing[Index].Des2 = 0;
-    Instance->TxRing[Index].Des3 = 0;
-  }
-
-  Instance->TxCurrent = 0;
-  Instance->RxCurrent = 0;
-
-  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TXDESC_LIST_ADDR), (UINT32)Instance->TxRingPhys);
-  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RXDESC_LIST_ADDR), (UINT32)Instance->RxRingPhys);
-  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TXDESC_RING_LEN), DESC_RING_SIZE - 1);
-  MmioWrite32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RXDESC_RING_LEN), DESC_RING_SIZE - 1);
-
-  GmacWriteMacAddress (Instance, &Instance->Mode.CurrentAddress);
-
-  MmioOr32 (
-    (UINTN)(Instance->MacBase + GMAC_MAC_CONFIG),
-    GMAC_CONFIG_RE | GMAC_CONFIG_TE | GMAC_CONFIG_DM | GMAC_CONFIG_FES
-    );
-  MmioOr32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_TX_CTRL), GMAC_DMA_CH_TX_START);
-  MmioOr32 ((UINTN)(Instance->MacBase + GMAC_DMA_CH0_RX_CTRL), GMAC_DMA_CH_RX_START);
-
-  MmioWrite32 (
-    (UINTN)(Instance->MacBase + GMAC_DMA_CH0_RXDESC_TAIL_PTR),
-    (UINT32)(Instance->RxRingPhys + DescSize)
-    );
+  GmacProgramDmaAndMac (Instance);
+  GmacPhyDetect (Instance);
+  GmacPhyUpdateLink (Instance);
 
   Instance->Mode.State = EfiSimpleNetworkInitialized;
   return EFI_SUCCESS;
@@ -366,6 +738,7 @@ GmacSnpReset (
   )
 {
   GMAC_SNP_INSTANCE  *Instance;
+  EFI_STATUS         Status;
 
   if (Snp == NULL) {
     return EFI_INVALID_PARAMETER;
@@ -380,7 +753,14 @@ GmacSnpReset (
     return EFI_NOT_STARTED;
   }
 
-  return GmacHwReset (Instance);
+  Status = GmacHwReset (Instance);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  GmacProgramDmaAndMac (Instance);
+  GmacPhyUpdateLink (Instance);
+  return EFI_SUCCESS;
 }
 
 EFI_STATUS
@@ -621,16 +1001,18 @@ GmacSnpGetStatus (
   if (TxBuf != NULL) {
     *TxBuf = NULL;
     for (Index = 0; Index < DESC_RING_SIZE; Index++) {
-      if ((Instance->TxBuffers[Index] != NULL) &&
-          ((Instance->TxRing[Index].Des3 & DESC_TX_OWN) == 0)) {
-        *TxBuf = Instance->TxBuffers[Index];
-        Instance->TxBuffers[Index] = NULL;
-        break;
+      if (Instance->TxBuffers[Index] != NULL) {
+        InvalidateDataCacheRange (&Instance->TxRing[Index], sizeof (GMAC_DMA_DESC));
+        if ((Instance->TxRing[Index].Des3 & DESC_TX_OWN) == 0) {
+          *TxBuf = Instance->TxBuffers[Index];
+          Instance->TxBuffers[Index] = NULL;
+          break;
+        }
       }
     }
   }
 
-  Instance->Mode.MediaPresent = TRUE;
+  GmacPhyUpdateLink (Instance);
   return EFI_SUCCESS;
 }
 
@@ -668,6 +1050,7 @@ GmacSnpTransmit (
   Current = Instance->TxCurrent;
   Desc = &Instance->TxRing[Current];
 
+  InvalidateDataCacheRange (Desc, sizeof (GMAC_DMA_DESC));
   if (Desc->Des3 & DESC_TX_OWN) {
     return EFI_NOT_READY;
   }
@@ -694,6 +1077,10 @@ GmacSnpTransmit (
   Desc->Des1 = (UINT32)(PhysAddr >> 32);
   Desc->Des2 = (UINT32)BufferSize;
   Desc->Des3 = DESC_TX_OWN | DESC_TX_IOC | DESC_TX_FD | DESC_TX_LD | (UINT32)BufferSize;
+
+  WriteBackDataCacheRange (Buffer, BufferSize);
+  WriteBackDataCacheRange (Desc, sizeof (GMAC_DMA_DESC));
+  MemoryFence ();
 
   Instance->TxCurrent = (Current + 1) % DESC_RING_SIZE;
 
@@ -739,6 +1126,7 @@ GmacSnpReceive (
   Current = Instance->RxCurrent;
   Desc = &Instance->RxRing[Current];
 
+  InvalidateDataCacheRange (Desc, sizeof (GMAC_DMA_DESC));
   if (Desc->Des3 & DESC_RX_OWN) {
     return EFI_NOT_READY;
   }
@@ -750,6 +1138,7 @@ GmacSnpReceive (
   }
 
   Pkt = (UINT8 *)Instance->RxBuffers[Current];
+  InvalidateDataCacheRange (Pkt, FrameLength);
   CopyMem (Buffer, Pkt, FrameLength);
   *BufferSize = FrameLength;
 
@@ -770,6 +1159,9 @@ GmacSnpReceive (
   Desc->Des1 = (UINT32)(Instance->RxBuffersPhys[Current] >> 32);
   Desc->Des2 = 0;
   Desc->Des3 = DESC_RX_OWN | DESC_RX_IOC | DESC_RX_BUF1V;
+
+  WriteBackDataCacheRange (Desc, sizeof (GMAC_DMA_DESC));
+  MemoryFence ();
 
   Instance->RxCurrent = (Current + 1) % DESC_RING_SIZE;
   MmioWrite32 (
@@ -887,6 +1279,7 @@ GmacDriverBindingStart (
 
   Instance->Signature            = SNP_DRIVER_SIGNATURE;
   Instance->MacBase              = MacBase;
+  Instance->IsGmac1              = (MacBase == ETH1_BASE);
   Instance->ControllerHandle     = ControllerHandle;
   EfiInitializeLock (&Instance->Lock, TPL_NOTIFY);
 
@@ -923,27 +1316,82 @@ GmacDriverBindingStart (
   Instance->Mode.MacAddressChangeable = TRUE;
   Instance->Mode.MultipleTxSupported  = TRUE;
   Instance->Mode.MediaPresentSupported = TRUE;
-  Instance->Mode.MediaPresent         = TRUE;
+  Instance->Mode.MediaPresent         = FALSE;
 
-  Instance->Mode.PermanentAddress.Addr[0] = 0x00;
-  Instance->Mode.PermanentAddress.Addr[1] = 0x55;
-  Instance->Mode.PermanentAddress.Addr[2] = 0x7B;
-  Instance->Mode.PermanentAddress.Addr[3] = 0xB5;
-  Instance->Mode.PermanentAddress.Addr[4] = 0x7D;
-  Instance->Mode.PermanentAddress.Addr[5] = 0xF7;
+  /*
+   * Read the provisioned MAC address from ConfigParamsManageProtocol if available;
+   * otherwise fall back to a locally-administered default test MAC address.
+   */
+  {
+    CIX_CONFIG_PARAMS_MANAGE_PROTOCOL  *ConfigParams;
+    CONFIG_PARAMS_DATA_ENTRY           Entry;
+    UINT64                             MacVal;
+    UINTN                              BufSize;
+    EFI_STATUS                         CfgStatus;
+
+    MacVal    = 0;
+    BufSize   = sizeof (MacVal);
+    CfgStatus = gBS->LocateProtocol (&gCixConfigParamsManageProtocolGuid, NULL, (VOID **)&ConfigParams);
+    if (!EFI_ERROR (CfgStatus) && (ConfigParams != NULL) && (ConfigParams->FindEntry != NULL)) {
+      CfgStatus = ConfigParams->FindEntry (
+                                  ConfigParams,
+                                  Instance->IsGmac1 ? PARAMS_DATA_GMAC1_MACADDRESS_ID : PARAMS_DATA_GMAC0_MACADDRESS_ID,
+                                  &Entry,
+                                  &MacVal,
+                                  &BufSize
+                                  );
+    }
+
+    if (!EFI_ERROR (CfgStatus) && (MacVal != 0)) {
+      Instance->Mode.PermanentAddress.Addr[0] = (UINT8)(MacVal & 0xFF);
+      Instance->Mode.PermanentAddress.Addr[1] = (UINT8)((MacVal >> 8) & 0xFF);
+      Instance->Mode.PermanentAddress.Addr[2] = (UINT8)((MacVal >> 16) & 0xFF);
+      Instance->Mode.PermanentAddress.Addr[3] = (UINT8)((MacVal >> 24) & 0xFF);
+      Instance->Mode.PermanentAddress.Addr[4] = (UINT8)((MacVal >> 32) & 0xFF);
+      Instance->Mode.PermanentAddress.Addr[5] = (UINT8)((MacVal >> 40) & 0xFF);
+    } else {
+      /* Fallback dummy MAC when no valid address is provisioned in ConfigParams. */
+      Instance->Mode.PermanentAddress.Addr[0] = 0x00;
+      Instance->Mode.PermanentAddress.Addr[1] = 0x55;
+      Instance->Mode.PermanentAddress.Addr[2] = 0x7B;
+      Instance->Mode.PermanentAddress.Addr[3] = 0xB5;
+      Instance->Mode.PermanentAddress.Addr[4] = 0x7D;
+      Instance->Mode.PermanentAddress.Addr[5] = 0xF7;
+    }
+  }
   CopyMem (&Instance->Mode.CurrentAddress, &Instance->Mode.PermanentAddress, sizeof (EFI_MAC_ADDRESS));
   SetMem (&Instance->Mode.BroadcastAddress, sizeof (EFI_MAC_ADDRESS), 0xFF);
 
   CopyMem (&Instance->DevicePath, &mGmacDevicePathTemplate, sizeof (GMAC_DEVICE_PATH));
 
-  Status = gBS->InstallMultipleProtocolInterfaces (
-                  &ControllerHandle,
-                  &gEfiSimpleNetworkProtocolGuid,
-                  &Instance->Snp,
-                  &gEfiDevicePathProtocolGuid,
-                  &Instance->DevicePath,
-                  NULL
-                  );
+  {
+    EFI_DEVICE_PATH_PROTOCOL  *ExistingDp;
+
+    Status = gBS->HandleProtocol (
+                    ControllerHandle,
+                    &gEfiDevicePathProtocolGuid,
+                    (VOID **)&ExistingDp
+                    );
+    if (EFI_ERROR (Status)) {
+      Instance->InstalledDevicePath = TRUE;
+      Status = gBS->InstallMultipleProtocolInterfaces (
+                      &ControllerHandle,
+                      &gEfiSimpleNetworkProtocolGuid,
+                      &Instance->Snp,
+                      &gEfiDevicePathProtocolGuid,
+                      &Instance->DevicePath,
+                      NULL
+                      );
+    } else {
+      Instance->InstalledDevicePath = FALSE;
+      Status = gBS->InstallMultipleProtocolInterfaces (
+                      &ControllerHandle,
+                      &gEfiSimpleNetworkProtocolGuid,
+                      &Instance->Snp,
+                      NULL
+                      );
+    }
+  }
   if (EFI_ERROR (Status)) {
     gBS->FreePool (Instance);
     gBS->CloseProtocol (
@@ -986,14 +1434,28 @@ GmacDriverBindingStop (
 
   Instance = GMAC_SNP_INSTANCE_FROM_SNP (Snp);
 
-  Status = gBS->UninstallMultipleProtocolInterfaces (
-                  ControllerHandle,
-                  &gEfiSimpleNetworkProtocolGuid,
-                  &Instance->Snp,
-                  &gEfiDevicePathProtocolGuid,
-                  &Instance->DevicePath,
-                  NULL
-                  );
+  if (Instance->ExitBootServicesEvent != NULL) {
+    gBS->CloseEvent (Instance->ExitBootServicesEvent);
+    Instance->ExitBootServicesEvent = NULL;
+  }
+
+  if (Instance->InstalledDevicePath) {
+    Status = gBS->UninstallMultipleProtocolInterfaces (
+                    ControllerHandle,
+                    &gEfiSimpleNetworkProtocolGuid,
+                    &Instance->Snp,
+                    &gEfiDevicePathProtocolGuid,
+                    &Instance->DevicePath,
+                    NULL
+                    );
+  } else {
+    Status = gBS->UninstallMultipleProtocolInterfaces (
+                    ControllerHandle,
+                    &gEfiSimpleNetworkProtocolGuid,
+                    &Instance->Snp,
+                    NULL
+                    );
+  }
   if (EFI_ERROR (Status)) {
     return Status;
   }

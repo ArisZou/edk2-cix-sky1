@@ -22,7 +22,6 @@
 #include <Protocol/PowerId.h>
 
 #define MAX_PCIE_ROOT_PORTS           5
-#define MAX_ASSIGNED_BUS_TRACK_LIMIT  50
 
 #define CIX_SKY1_HARVEST_REG          0x16000508
 #define HARVEST_PCIE_DISABLED_BIT     BIT23
@@ -33,18 +32,54 @@
 typedef struct {
   UINT32   PortIndex;
   BOOLEAN  Enabled;
-  UINT32   Lanes;
+  UINT8    Lanes;
   UINT8    Gen;
   UINT32   ResetId;
+  UINT32   AxiClkId;
+  UINT32   ApbClkId;
+  UINT32   PhyApbClkId;
+  UINT32   RefClkId;
+  UINT32   PhyRefClkId;
+  UINT8    BusBase;
+  UINT8    BusLimit;
   UINT64   DbiBase;
 } SKY1_PCIE_CONTROLLER_INFO;
 
+/*
+ * Sky1 maps all 5 Root Bridges onto a single ECAM window (0x20000000) with
+ * disjoint bus ranges matching PlatformPcieLib (mPcieResourceAppeture).
+ */
 STATIC SKY1_PCIE_CONTROLLER_INFO mPciePorts[MAX_PCIE_ROOT_PORTS] = {
-  { 0, FALSE, 4, 3, PCIE0_RESET_N, 0x20000000 },
-  { 1, FALSE, 2, 3, PCIE1_RESET_N, 0x20100000 },
-  { 2, FALSE, 1, 3, PCIE2_RESET_N, 0x20200000 },
-  { 3, FALSE, 1, 3, PCIE3_RESET_N, 0x20300000 },
-  { 4, FALSE, 1, 3, PCIE4_RESET_N, 0x20400000 },
+  {
+    0, FALSE, 4, 3, PCIE0_RESET_N,
+    CLK_TREE_PCIE_CTRL0_CLK, CLK_TREE_PCIE_X8CTRL_APB, CLK_TREE_PCIE_X8_PHY_APB,
+    CLK_TREE_PCIE_REF_B0, CLK_TREE_PCIE_REF_PHY_X8,
+    0xC0, 0xFF, 0x20000000
+  },
+  {
+    1, FALSE, 2, 3, PCIE1_RESET_N,
+    CLK_TREE_PCIE_CTRL1_CLK, CLK_TREE_PCIE_X4CTRL_APB, CLK_TREE_PCIE_X4_PHY_APB,
+    CLK_TREE_PCIE_REF_B1, CLK_TREE_PCIE_REF_PHY_X4,
+    0x90, 0xAF, 0x20100000
+  },
+  {
+    2, FALSE, 1, 3, PCIE2_RESET_N,
+    CLK_TREE_PCIE_CTRL2_CLK, CLK_TREE_PCIE_X2CTRL_APB, CLK_TREE_PCIE_X211_PHY_APB,
+    CLK_TREE_PCIE_REF_B2, CLK_TREE_PCIE_REF_PHY_X211,
+    0x60, 0x7F, 0x20200000
+  },
+  {
+    3, FALSE, 1, 3, PCIE3_RESET_N,
+    CLK_TREE_PCIE_CTRL3_CLK, CLK_TREE_PCIE_X1_0CTRL_APB, CLK_TREE_PCIE_X211_PHY_APB,
+    CLK_TREE_PCIE_REF_B3, CLK_TREE_PCIE_REF_PHY_X211,
+    0x30, 0x4F, 0x20300000
+  },
+  {
+    4, FALSE, 1, 3, PCIE4_RESET_N,
+    CLK_TREE_PCIE_CTRL4_CLK, CLK_TREE_PCIE_X1_1CTRL_APB, CLK_TREE_PCIE_X211_PHY_APB,
+    CLK_TREE_PCIE_REF_B4, CLK_TREE_PCIE_REF_PHY_X211,
+    0x00, 0x1F, 0x20400000
+  },
 };
 
 STATIC CIX_RESET_PROTOCOL  *mResetProtocol = NULL;
@@ -227,6 +262,9 @@ RecursiveMpsCheck (
   if (CapOffset == 0) {
     CapOffset = FindPcieCapability (Address);
   }
+  if (CapOffset == 0) {
+    return 0;
+  }
 
   DevCap = PciSegmentRead16 (Address + CapOffset + 0x04);
   MinMps = DevCap & 0x07;
@@ -294,10 +332,9 @@ PcieRecursiveMpsConfiguration (
 STATIC
 UINT8
 RecursiveBusAssignment (
-  IN     UINT64 Address,
-  IN     UINT8  CurrentBus,
-  IN     UINT8  SubordinateBusLimit,
-  IN OUT UINT32 *BusTracker
+  IN UINT64 Address,
+  IN UINT8  CurrentBus,
+  IN UINT8  SubordinateBusLimit
   )
 {
   UINT8   HeaderType;
@@ -320,18 +357,12 @@ RecursiveBusAssignment (
       BusConfig = PrimaryBus | (SecondaryBus << 8) | (SubordinateBus << 16);
       PciSegmentWrite32 (Address + PCI_BRIDGE_PRIMARY_BUS_REGISTER_OFFSET, BusConfig);
 
-      if (*BusTracker < MAX_ASSIGNED_BUS_TRACK_LIMIT) {
-        BusTracker[*BusTracker + 1] = (UINT32)Address;
-        (*BusTracker)++;
-      }
-
       ChildPack = (SecondaryBus << 8);
       while (FindNextPcieDevice (HeaderType, &ChildPack)) {
         SecondaryBus = RecursiveBusAssignment (
                          PCI_SEGMENT_LIB_ADDRESS (0, (ChildPack >> 8) & 0xFF, (ChildPack >> 16) & 0x1F, (ChildPack >> 21) & 0x07, 0),
                          SecondaryBus + 1,
-                         SubordinateBusLimit,
-                         BusTracker
+                         SubordinateBusLimit
                          );
       }
 
@@ -355,14 +386,22 @@ InitializePciePort (
 {
   EFI_STATUS  Status;
   UINT64      RootPortAddress;
-  UINT32      BusTracker[MAX_ASSIGNED_BUS_TRACK_LIMIT + 1];
   UINT16      MaxPayloadSize;
   UINT32      Timeout;
 
-  DEBUG ((DEBUG_INFO, "PcieInitDxe: Initializing Port %d (Lanes: %d, Gen: %d)\n",
-    PortInfo->PortIndex, PortInfo->Lanes, PortInfo->Gen));
+  DEBUG ((DEBUG_INFO, "PcieInitDxe: Initializing Port %d (Lanes: %d, Gen: %d, Bus 0x%02x..0x%02x)\n",
+    PortInfo->PortIndex, PortInfo->Lanes, PortInfo->Gen, PortInfo->BusBase, PortInfo->BusLimit));
 
-  // 1. Deassert Reset via CIX_RESET_PROTOCOL
+  // 1. Enable PCIe controller & PHY clocks before any DBI MMIO access
+  if (mClockProtocol != NULL) {
+    mClockProtocol->ClockEnable (PortInfo->AxiClkId);
+    mClockProtocol->ClockEnable (PortInfo->ApbClkId);
+    mClockProtocol->ClockEnable (PortInfo->PhyApbClkId);
+    mClockProtocol->ClockEnable (PortInfo->RefClkId);
+    mClockProtocol->ClockEnable (PortInfo->PhyRefClkId);
+  }
+
+  // 2. Deassert Reset via CIX_RESET_PROTOCOL
   if (mResetProtocol != NULL) {
     Status = mResetProtocol->ResetDeassert (PortInfo->ResetId);
     if (EFI_ERROR (Status)) {
@@ -371,7 +410,7 @@ InitializePciePort (
     }
   }
 
-  // 2. Wait for Link Training (LTSSM)
+  // 3. Wait for Link Training (LTSSM)
   Timeout = 100;
   while (!IsLinkUp (PortInfo->DbiBase) && Timeout > 0) {
     MicroSecondDelay (1000);
@@ -385,13 +424,12 @@ InitializePciePort (
 
   DEBUG ((DEBUG_INFO, "PcieInitDxe: Port %d Link Up!\n", PortInfo->PortIndex));
 
-  // 3. Configure ECAM Root Bridge Bus Hierarchy
-  RootPortAddress = PCI_SEGMENT_LIB_ADDRESS (0, PortInfo->PortIndex, 0, 0, 0);
+  // 4. Configure ECAM Root Bridge Bus Hierarchy within its disjoint bus range
+  RootPortAddress = PCI_SEGMENT_LIB_ADDRESS (0, PortInfo->BusBase, 0, 0, 0);
 
-  ZeroMem (BusTracker, sizeof (BusTracker));
-  RecursiveBusAssignment (RootPortAddress, (UINT8)(PortInfo->PortIndex + 1), 0xFF, BusTracker);
+  RecursiveBusAssignment (RootPortAddress, (UINT8)(PortInfo->BusBase + 1), PortInfo->BusLimit);
 
-  // 4. Negotiate and Balance MPS across Root Port & Connected Devices
+  // 5. Negotiate and Balance MPS across Root Port & Connected Devices
   MaxPayloadSize = RecursiveMpsCheck (RootPortAddress);
   DEBUG ((DEBUG_INFO, "PcieInitDxe: Port %d Negotiated MPS = %d\n", PortInfo->PortIndex, MaxPayloadSize));
   PcieRecursiveMpsConfiguration (RootPortAddress, MaxPayloadSize);
@@ -429,12 +467,25 @@ PcieInitDxeEntryPoint (
 
   // Locate Reset and Clock Protocols
   Status = gBS->LocateProtocol (&gCixResetProtocolGuid, NULL, (VOID **)&mResetProtocol);
-  ASSERT_EFI_ERROR (Status);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "PcieInitDxe: Failed to locate ResetProtocol (%r)\n", Status));
+    return Status;
+  }
 
   Status = gBS->LocateProtocol (&gCixClockProtocolGuid, NULL, (VOID **)&mClockProtocol);
-  ASSERT_EFI_ERROR (Status);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "PcieInitDxe: Failed to locate ClockProtocol (%r)\n", Status));
+    return Status;
+  }
 
-  // Read Port Configurations from PCDs: LaneNum is UINT32, SpeedGen is UINT8
+  // Enable PCIe NI700 fabric clock and deassert NI700/RCSU resets before port access
+  mClockProtocol->ClockEnable (CLK_TREE_PCIE_NI700_CLK);
+  mResetProtocol->ResetDeassert (PCIE_NI700_RESET_N);
+  mResetProtocol->ResetDeassert (NI700_PCIE_RCSU_RESET_N);
+  mResetProtocol->ResetDeassert (PCIE_X8_RCSU_RESET_N);
+  mResetProtocol->ResetDeassert (PCIE_X421_RCSU_RESET_N);
+
+  // Read Port Configurations from PCDs: LaneNum and SpeedGen are UINT8
   mPciePorts[0].Enabled = PcdGetBool (PcdPcieRootPort0Enable);
   mPciePorts[0].Lanes   = PcdGet8 (PcdPcieRootPort0LaneNum);
   mPciePorts[0].Gen     = PcdGet8 (PcdPcieRootPort0SpeedGen);
