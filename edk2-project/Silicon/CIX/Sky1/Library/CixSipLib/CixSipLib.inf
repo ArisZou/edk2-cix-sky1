@@ -1,0 +1,27 @@
+## @file
+#  Open-source CIX Sky1 CixSipLib implementation.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = CixSipLib
+  FILE_GUID                      = 570581F8-250A-2C7B-A362-8735094D8BFD
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = CixSipLib
+
+[Sources]
+  CixSipLib.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  ArmSmcLib
+  BaseLib
