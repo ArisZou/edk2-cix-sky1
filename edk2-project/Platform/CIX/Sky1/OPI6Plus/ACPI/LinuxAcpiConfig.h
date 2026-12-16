@@ -152,4 +152,13 @@
 #define ACPI_HUB3_EXT_CRS \
     PinGroupFunction (Exclusive, 0x0, "\\_SB.MUX1", 0, "pinctrl_usb9", ResourceConsumer,)
 
+/* DP4 drives an on-board PS185 DP-to-HDMI bridge */
+#define DP04_EXT_CRS \
+    PinGroupFunction (Exclusive, 0x0, "\\_SB.MUX0", 0, "pinctrl_dp_to_hdmi_ps185", ResourceConsumer,) \
+    GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly, "\\_SB.GPI0", 0, ResourceConsumer) { 31 }
+#define DP04_EXT_DSD_PROPERTY \
+    Package () { "dp_to_hdmi", "yes" }, \
+    Package () { "pinctrl-names", "default" }, \
+    Package () { "pdb-gpios", Package () { ^DP04, 0, 0, 1 } },
+
 #endif
