@@ -1,0 +1,45 @@
+## @file
+#  USB Device Control DXE Driver for CIX Sky1 Platform.
+#
+#  Copyright 2024 Cix Technology Group Co., Ltd. All Rights Reserved.
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = UsbDeviceControlDxe
+  FILE_GUID                      = 65651878-c382-4ce2-851a-ea1cd107e52e
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UsbDeviceControlDxeEntryPoint
+
+[Sources]
+  UsbDeviceControlDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+
+[LibraryClasses]
+  ArmLib
+  ArmSmcLib
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  IoLib
+  MemoryAllocationLib
+  PcdLib
+  PostCodeLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiUsbfnIoProtocolGuid         ## Consumes
+  gEfiUsbDeviceControlGuid        ## Produces
+
+[Depex]
+  TRUE
