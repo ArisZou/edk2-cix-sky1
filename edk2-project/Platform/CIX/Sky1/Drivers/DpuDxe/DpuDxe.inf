@@ -53,3 +53,6 @@
 
 [Depex]
   TRUE
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -I$(WORKSPACE)/edk2-project/Platform/CIX/Sky1/Include

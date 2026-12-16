@@ -32,6 +32,7 @@
   BaseMemoryLib
   CacheMaintenanceLib
   DebugLib
+  DisplayLib
   MemoryAllocationLib
   IoLib
   PcdLib
@@ -56,3 +57,6 @@
 
 [Depex]
   gCixPdProtocolGuid
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -I$(WORKSPACE)/edk2-project/Platform/CIX/Sky1/Include
