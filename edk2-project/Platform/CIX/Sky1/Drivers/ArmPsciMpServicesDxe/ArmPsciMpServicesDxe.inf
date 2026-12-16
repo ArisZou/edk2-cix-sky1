@@ -1,0 +1,60 @@
+#/** @file
+#
+#  ARM MP services protocol driver
+#
+#  Copyright 2024 Cix Technology Group Co., Ltd. All Rights Reserved
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+#**/
+
+[Defines]
+  INF_VERSION                    = 1.27
+  BASE_NAME                      = ArmPsciMpServicesDxe
+  FILE_GUID                      = 63e2e813-8470-4d47-8de7-1504b12567f4
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+
+  ENTRY_POINT                    = ArmPsciMpServicesDxeEntryPoint
+
+[Sources]
+  ArmPsciMpServicesDxe.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  ArmPlatformPkg/ArmPlatformPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+
+[LibraryClasses]
+  ArmLib
+  ArmMmuLib
+  ArmSmcLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  DmaLib
+  HobLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  TimerLib
+  SocInitLib
+
+[Protocols]
+  gEfiMpServiceProtocolGuid                     ## PRODUCES
+  gEfiLoadedImageProtocolGuid                   ## CONSUMES
+  gHardwareInterrupt2ProtocolGuid               ## CONSUMES
+  gHardwareInterruptProtocolGuid                ## CONSUMES
+
+[Guids]
+  gArmMpCoreInfoGuid
+
+[Depex]
+  TRUE
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -mstrict-align
