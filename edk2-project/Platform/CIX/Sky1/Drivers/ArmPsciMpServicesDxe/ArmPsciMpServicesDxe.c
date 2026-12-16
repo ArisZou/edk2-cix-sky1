@@ -25,23 +25,21 @@
 #define CPU_STATE_READY       0
 #define CPU_STATE_BUSY        1
 #define CPU_STATE_FINISHED    2
+#define CPU_STATE_SHUTDOWN    3
+#define CPU_STATE_OFF         4
 
 #define AP_STACK_SIZE         0x2000
 
-#pragma pack(1)
 typedef struct {
   VOID                       *StackTop;
   EFI_PROCESSOR_INFORMATION  Info;
   volatile UINT32            State;
   EFI_AP_PROCEDURE           Procedure;
   VOID                       *ProcedureArgument;
-  EFI_EVENT                  WaitEvent;
   UINT8                      *Stack;
-  UINT64                     *FinishedCount;
-  BOOLEAN                    *FailedFlag;
-  volatile UINT32            SpinLock;
-} CPU_MP_DATA;
-#pragma pack()
+  volatile UINT64            *FinishedCount;
+  BOOLEAN                    Started;
+} __attribute__((aligned(64))) CPU_MP_DATA;
 
 STATIC CPU_MP_DATA                *mCpuData = NULL;
 STATIC UINT64                     *mMpIdrList = NULL;
@@ -49,6 +47,7 @@ STATIC UINTN                      mNumCpus = 1;
 STATIC UINTN                      mNumEnabledProcessors = 1;
 STATIC UINTN                      mBspIndex = 0;
 STATIC EFI_MP_SERVICES_PROTOCOL   mMpServicesProtocol;
+STATIC volatile UINT64            mFinishedCount __attribute__((aligned(64))) = 0;
 
 /**
   Worker function executing on AP.
@@ -66,8 +65,23 @@ ApProcedureRunner (
   ApData = &mCpuData[ProcessorNumber];
 
   while (TRUE) {
-    while (ApData->State != CPU_STATE_BUSY) {
+    while ((ApData->State != CPU_STATE_BUSY) && (ApData->State != CPU_STATE_SHUTDOWN)) {
       ArmCallWFE ();
+    }
+
+    if (ApData->State == CPU_STATE_SHUTDOWN) {
+      ARM_SMC_ARGS  SmcArgs;
+
+      ApData->State = CPU_STATE_OFF;
+      ArmDataMemoryBarrier ();
+      ArmCallSEV ();
+
+      ZeroMem (&SmcArgs, sizeof (SmcArgs));
+      SmcArgs.Arg0 = ARM_SMC_ID_PSCI_CPU_OFF;
+      ArmCallSmc (&SmcArgs);
+      while (TRUE) {
+        ArmCallWFI ();
+      }
     }
 
     Procedure = ApData->Procedure;
@@ -77,12 +91,8 @@ ApProcedureRunner (
       Procedure (Argument);
     }
 
-    if (ApData->WaitEvent != NULL) {
-      gBS->SignalEvent (ApData->WaitEvent);
-    }
-
     if (ApData->FinishedCount != NULL) {
-      (*ApData->FinishedCount)++;
+      __atomic_add_fetch (ApData->FinishedCount, 1, __ATOMIC_SEQ_CST);
     }
 
     ApData->Procedure         = NULL;
@@ -229,9 +239,8 @@ ArmPsciMpStartupAllAPs (
 {
   EFI_STATUS  Status;
   UINTN       Index;
-  UINT64      FinishedCount;
   UINTN       ExpectedCount;
-  UINT64      WaitTicks;
+  UINT64      TimeoutNs;
   UINT64      StartTicks;
 
   if (!IsBsp ()) {
@@ -254,13 +263,16 @@ ArmPsciMpStartupAllAPs (
     if ((mCpuData[Index].Info.StatusFlag & PROCESSOR_ENABLED_BIT) == 0) {
       continue;
     }
+    InvalidateDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
     if (mCpuData[Index].State == CPU_STATE_BUSY) {
       return EFI_NOT_READY;
     }
   }
 
-  FinishedCount = 0;
+  mFinishedCount = 0;
+  WriteBackDataCacheRange ((VOID *)&mFinishedCount, sizeof (mFinishedCount));
   ExpectedCount = 0;
+  TimeoutNs     = (UINT64)TimeoutInMicroSeconds * 1000ULL;
 
   for (Index = 0; Index < mNumCpus; Index++) {
     if (Index == mBspIndex) {
@@ -273,36 +285,47 @@ ArmPsciMpStartupAllAPs (
     ExpectedCount++;
     mCpuData[Index].Procedure         = Procedure;
     mCpuData[Index].ProcedureArgument = ProcedureArgument;
-    mCpuData[Index].WaitEvent         = WaitEvent;
-    mCpuData[Index].FinishedCount     = &FinishedCount;
+    mCpuData[Index].FinishedCount     = &mFinishedCount;
     ArmDataMemoryBarrier ();
     mCpuData[Index].State = CPU_STATE_BUSY;
     ArmDataMemoryBarrier ();
+    WriteBackDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
     ArmCallSEV ();
 
     if (SingleThread) {
-      while (mCpuData[Index].State == CPU_STATE_BUSY) {
+      StartTicks = GetPerformanceCounter ();
+      while (TRUE) {
+        InvalidateDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
+        if (mCpuData[Index].State != CPU_STATE_BUSY) {
+          break;
+        }
+        if ((TimeoutInMicroSeconds != 0) &&
+            (GetTimeInNanoSecond (GetPerformanceCounter () - StartTicks) >= TimeoutNs)) {
+          return EFI_TIMEOUT;
+        }
         MicroSecondDelay (10);
       }
     }
   }
 
-  if (WaitEvent != NULL) {
-    return EFI_SUCCESS;
-  }
-
-  // Synchronous wait
+  // Wait for APs to complete and signal WaitEvent from BSP if provided
   StartTicks = GetPerformanceCounter ();
-  WaitTicks  = MicroSecondDelay (TimeoutInMicroSeconds);
 
-  while (FinishedCount < ExpectedCount) {
-    if (TimeoutInMicroSeconds != 0) {
-      if ((GetPerformanceCounter () - StartTicks) >= WaitTicks) {
-        Status = EFI_TIMEOUT;
-        goto Exit;
-      }
+  while (TRUE) {
+    InvalidateDataCacheRange ((VOID *)&mFinishedCount, sizeof (mFinishedCount));
+    if (mFinishedCount >= ExpectedCount) {
+      break;
+    }
+    if ((TimeoutInMicroSeconds != 0) &&
+        (GetTimeInNanoSecond (GetPerformanceCounter () - StartTicks) >= TimeoutNs)) {
+      Status = EFI_TIMEOUT;
+      goto Exit;
     }
     MicroSecondDelay (10);
+  }
+
+  if (WaitEvent != NULL) {
+    gBS->SignalEvent (WaitEvent);
   }
 
   Status = EFI_SUCCESS;
@@ -326,7 +349,7 @@ ArmPsciMpStartupThisAP (
   OUT BOOLEAN                   *Finished OPTIONAL
   )
 {
-  UINT64  WaitTicks;
+  UINT64  TimeoutNs;
   UINT64  StartTicks;
 
   if (!IsBsp ()) {
@@ -345,6 +368,7 @@ ArmPsciMpStartupThisAP (
     return EFI_NOT_STARTED;
   }
 
+  InvalidateDataCacheRange (&mCpuData[ProcessorNumber], sizeof (CPU_MP_DATA));
   if (mCpuData[ProcessorNumber].State == CPU_STATE_BUSY) {
     return EFI_NOT_READY;
   }
@@ -355,31 +379,34 @@ ArmPsciMpStartupThisAP (
 
   mCpuData[ProcessorNumber].Procedure         = Procedure;
   mCpuData[ProcessorNumber].ProcedureArgument = ProcedureArgument;
-  mCpuData[ProcessorNumber].WaitEvent         = WaitEvent;
   mCpuData[ProcessorNumber].FinishedCount     = NULL;
   ArmDataMemoryBarrier ();
   mCpuData[ProcessorNumber].State = CPU_STATE_BUSY;
   ArmDataMemoryBarrier ();
+  WriteBackDataCacheRange (&mCpuData[ProcessorNumber], sizeof (CPU_MP_DATA));
   ArmCallSEV ();
 
-  if (WaitEvent != NULL) {
-    return EFI_SUCCESS;
-  }
-
+  TimeoutNs  = (UINT64)TimeoutInMicroSeconds * 1000ULL;
   StartTicks = GetPerformanceCounter ();
-  WaitTicks  = MicroSecondDelay (TimeoutInMicroSeconds);
 
-  while (mCpuData[ProcessorNumber].State == CPU_STATE_BUSY) {
-    if (TimeoutInMicroSeconds != 0) {
-      if ((GetPerformanceCounter () - StartTicks) >= WaitTicks) {
-        return EFI_TIMEOUT;
-      }
+  while (TRUE) {
+    InvalidateDataCacheRange (&mCpuData[ProcessorNumber], sizeof (CPU_MP_DATA));
+    if (mCpuData[ProcessorNumber].State != CPU_STATE_BUSY) {
+      break;
+    }
+    if ((TimeoutInMicroSeconds != 0) &&
+        (GetTimeInNanoSecond (GetPerformanceCounter () - StartTicks) >= TimeoutNs)) {
+      return EFI_TIMEOUT;
     }
     MicroSecondDelay (10);
   }
 
   if (Finished != NULL) {
     *Finished = TRUE;
+  }
+
+  if (WaitEvent != NULL) {
+    gBS->SignalEvent (WaitEvent);
   }
 
   return EFI_SUCCESS;
@@ -480,6 +507,54 @@ ArmPsciMpWhoAmI (
 }
 
 /**
+  ExitBootServices handler to safely power off secondary APs via PSCI_CPU_OFF.
+**/
+STATIC
+VOID
+EFIAPI
+ArmPsciMpExitBootServices (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  UINTN   Index;
+  UINT64  StartTicks;
+  UINT64  TimeoutNs;
+
+  TimeoutNs = 50ULL * 1000ULL * 1000ULL; // 50 ms bounded wait
+
+  for (Index = 0; Index < mNumCpus; Index++) {
+    if ((Index == mBspIndex) || !mCpuData[Index].Started) {
+      continue;
+    }
+
+    mCpuData[Index].State = CPU_STATE_SHUTDOWN;
+    ArmDataMemoryBarrier ();
+    WriteBackDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
+  }
+
+  ArmCallSEV ();
+
+  for (Index = 0; Index < mNumCpus; Index++) {
+    if ((Index == mBspIndex) || !mCpuData[Index].Started) {
+      continue;
+    }
+
+    StartTicks = GetPerformanceCounter ();
+    while (TRUE) {
+      InvalidateDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
+      if (mCpuData[Index].State == CPU_STATE_OFF) {
+        break;
+      }
+      if (GetTimeInNanoSecond (GetPerformanceCounter () - StartTicks) >= TimeoutNs) {
+        break;
+      }
+      MicroSecondDelay (10);
+    }
+  }
+}
+
+/**
   Entry point of ArmPsciMpServicesDxe.
 **/
 EFI_STATUS
@@ -494,6 +569,7 @@ ArmPsciMpServicesDxeEntryPoint (
   ARM_CORE_INFO              *ArmCoreInfo;
   UINTN                      Index;
   UINT64                     CurrentMpIdr;
+  EFI_EVENT                  ExitBootServicesEvent;
 
   GuidHob = GetFirstGuidHob (&gArmMpCoreInfoGuid);
   if (GuidHob != NULL) {
@@ -505,10 +581,11 @@ ArmPsciMpServicesDxeEntryPoint (
   }
 
   mMpIdrList = AllocateZeroPool (mNumCpus * sizeof (UINT64));
-  mCpuData   = AllocateZeroPool (mNumCpus * sizeof (CPU_MP_DATA));
+  mCpuData   = AllocateAlignedPages (EFI_SIZE_TO_PAGES (mNumCpus * sizeof (CPU_MP_DATA)), 64);
   if ((mMpIdrList == NULL) || (mCpuData == NULL)) {
     return EFI_OUT_OF_RESOURCES;
   }
+  ZeroMem (mCpuData, mNumCpus * sizeof (CPU_MP_DATA));
 
   CurrentMpIdr = ArmReadMpidr () & 0xFF00FFFFFFULL;
   mNumEnabledProcessors = mNumCpus;
@@ -520,7 +597,7 @@ ArmPsciMpServicesDxeEntryPoint (
       mMpIdrList[Index] = CurrentMpIdr;
     }
 
-    mCpuData[Index].Info.ProcessorId = Index;
+    mCpuData[Index].Info.ProcessorId = mMpIdrList[Index];
     mCpuData[Index].Info.StatusFlag  = PROCESSOR_ENABLED_BIT | PROCESSOR_HEALTH_STATUS_BIT;
     mCpuData[Index].Info.Location.Package = (UINT32)((mMpIdrList[Index] >> 16) & 0xFF);
     mCpuData[Index].Info.Location.Core    = (UINT32)((mMpIdrList[Index] >> 8) & 0xFF);
@@ -530,22 +607,34 @@ ArmPsciMpServicesDxeEntryPoint (
     if (mMpIdrList[Index] == CurrentMpIdr) {
       mBspIndex = Index;
       mCpuData[Index].Info.StatusFlag |= PROCESSOR_AS_BSP_BIT;
-    } else {
-      mCpuData[Index].Stack = AllocatePages (EFI_SIZE_TO_PAGES (AP_STACK_SIZE));
-      if (mCpuData[Index].Stack != NULL) {
-        extern VOID EFIAPI SecondaryCoreEntryAsm (VOID);
-        mCpuData[Index].StackTop = mCpuData[Index].Stack + AP_STACK_SIZE;
-        WriteBackDataCacheRange (mMpIdrList, mNumCpus * sizeof (UINT64));
-        WriteBackDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
-        // Power on secondary core via PSCI
-        Status = PsciCpuOn (
-                   mMpIdrList[Index],
-                   (UINT64)SecondaryCoreEntryAsm,
-                   (UINT64)&mCpuData[Index]
-                   );
-        if (EFI_ERROR (Status)) {
-          DEBUG ((DEBUG_WARN, "Failed to power on CPU %lu: %r\n", Index, Status));
-        }
+    }
+  }
+
+  WriteBackDataCacheRange (&mNumCpus, sizeof (mNumCpus));
+  WriteBackDataCacheRange (&mBspIndex, sizeof (mBspIndex));
+  WriteBackDataCacheRange (mMpIdrList, mNumCpus * sizeof (UINT64));
+
+  for (Index = 0; Index < mNumCpus; Index++) {
+    if (Index == mBspIndex) {
+      WriteBackDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
+      continue;
+    }
+
+    mCpuData[Index].Stack = AllocatePages (EFI_SIZE_TO_PAGES (AP_STACK_SIZE));
+    if (mCpuData[Index].Stack != NULL) {
+      extern VOID EFIAPI SecondaryCoreEntryAsm (VOID);
+      mCpuData[Index].StackTop = mCpuData[Index].Stack + AP_STACK_SIZE;
+      WriteBackDataCacheRange (&mCpuData[Index], sizeof (CPU_MP_DATA));
+      // Power on secondary core via PSCI
+      Status = PsciCpuOn (
+                 mMpIdrList[Index],
+                 (UINT64)SecondaryCoreEntryAsm,
+                 (UINT64)&mCpuData[Index]
+                 );
+      if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_WARN, "Failed to power on CPU %lu: %r\n", Index, Status));
+      } else {
+        mCpuData[Index].Started = TRUE;
       }
     }
   }
@@ -564,6 +653,20 @@ ArmPsciMpServicesDxeEntryPoint (
                   &mMpServicesProtocol,
                   NULL
                   );
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
 
-  return Status;
+  Status = gBS->CreateEvent (
+                  EVT_SIGNAL_EXIT_BOOT_SERVICES,
+                  TPL_NOTIFY,
+                  ArmPsciMpExitBootServices,
+                  NULL,
+                  &ExitBootServicesEvent
+                  );
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_WARN, "Failed to register ExitBootServices event for AP shutdown: %r\n", Status));
+  }
+
+  return EFI_SUCCESS;
 }

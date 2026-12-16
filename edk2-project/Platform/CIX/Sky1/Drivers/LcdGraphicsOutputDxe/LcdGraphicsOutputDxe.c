@@ -424,7 +424,7 @@ LcdGraphicsBlt (
 
   switch (BltOperation) {
     case EfiBltVideoFill:
-      if ((DestinationX + Width > ScreenWidth) || (DestinationY + Height > ScreenHeight)) {
+      if ((BltBuffer == NULL) || (DestinationX + Width > ScreenWidth) || (DestinationY + Height > ScreenHeight)) {
         return EFI_INVALID_PARAMETER;
       }
       for (Row = 0; Row < Height; Row++) {
@@ -437,7 +437,7 @@ LcdGraphicsBlt (
       break;
 
     case EfiBltBufferToVideo:
-      if ((DestinationX + Width > ScreenWidth) || (DestinationY + Height > ScreenHeight)) {
+      if ((BltBuffer == NULL) || (DestinationX + Width > ScreenWidth) || (DestinationY + Height > ScreenHeight)) {
         return EFI_INVALID_PARAMETER;
       }
       if (Delta == 0) {
@@ -453,7 +453,7 @@ LcdGraphicsBlt (
       break;
 
     case EfiBltVideoToBltBuffer:
-      if ((SourceX + Width > ScreenWidth) || (SourceY + Height > ScreenHeight)) {
+      if ((BltBuffer == NULL) || (SourceX + Width > ScreenWidth) || (SourceY + Height > ScreenHeight)) {
         return EFI_INVALID_PARAMETER;
       }
       if (Delta == 0) {
@@ -677,6 +677,10 @@ LcdGraphicsOutputDxeEntryPoint (
          Node = GetNextNode (&mConnectorList, Node)) {
       DisplayState = (DISPLAY_STATE *)Node;
       DisplayState->PortIndex = DisplayState->PortOrder[PortIdx];
+
+      if ((DisplayState->PortIndex >= 5) || !DisplayState->PortEnable[DisplayState->PortIndex]) {
+        continue;
+      }
 
       if ((DisplayState->ConnState.Connector != NULL) &&
           (DisplayState->ConnState.Connector->Preinit != NULL)) {

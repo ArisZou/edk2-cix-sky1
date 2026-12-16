@@ -156,7 +156,7 @@ UsbDeviceControlHandleEvent (
   UINTN                      PayloadSize;
 
   if (Event == NULL) {
-    DEBUG ((DEBUG_ERROR, "UsbDeviceControlHandleEvent:Invaid Parameter\n"));
+    DEBUG ((DEBUG_ERROR, "UsbDeviceControlHandleEvent: Invalid Parameter\n"));
     return EFI_INVALID_PARAMETER;
   }
 
@@ -185,23 +185,55 @@ UsbDeviceControlHandleEvent (
       if (Payload.udr.bRequest != 0x09) {
         return Status;
       }
+      if ((Data == NULL) || (DataSize == NULL)) {
+        return EFI_INVALID_PARAMETER;
+      }
+      if (*DataSize < 8) {
+        *DataSize = 8;
+        return EFI_BUFFER_TOO_SMALL;
+      }
       *Event = 1;
+      *DataSize = 8;
       CopyMem (Data, &Payload, 8);
       break;
 
     case EfiUsbMsgEndpointStatusChangedRx:
+      if ((Data == NULL) || (DataSize == NULL)) {
+        return EFI_INVALID_PARAMETER;
+      }
+      if (*DataSize < sizeof (EFI_USBFN_TRANSFER_RESULT)) {
+        *DataSize = sizeof (EFI_USBFN_TRANSFER_RESULT);
+        return EFI_BUFFER_TOO_SMALL;
+      }
       *Event = 2;
+      *DataSize = sizeof (EFI_USBFN_TRANSFER_RESULT);
       CopyMem (Data, &Payload, sizeof (EFI_USBFN_TRANSFER_RESULT));
       break;
 
     case EfiUsbMsgEndpointStatusChangedTx:
+      if ((Data == NULL) || (DataSize == NULL)) {
+        return EFI_INVALID_PARAMETER;
+      }
+      if (*DataSize < sizeof (EFI_USBFN_TRANSFER_RESULT)) {
+        *DataSize = sizeof (EFI_USBFN_TRANSFER_RESULT);
+        return EFI_BUFFER_TOO_SMALL;
+      }
       *Event = 3;
+      *DataSize = sizeof (EFI_USBFN_TRANSFER_RESULT);
       CopyMem (Data, &Payload, sizeof (EFI_USBFN_TRANSFER_RESULT));
       break;
 
     case EfiUsbMsgBusEventDetach:
       DEBUG ((DEBUG_INFO, "Receive disconnect Signal \n"));
+      if ((Data == NULL) || (DataSize == NULL)) {
+        return EFI_INVALID_PARAMETER;
+      }
+      if (*DataSize < sizeof (UINT32)) {
+        *DataSize = sizeof (UINT32);
+        return EFI_BUFFER_TOO_SMALL;
+      }
       *Event = 4;
+      *DataSize = sizeof (UINT32);
       CopyMem (Data, &Payload, sizeof (UINT32));
       break;
 
@@ -213,7 +245,15 @@ UsbDeviceControlHandleEvent (
     case EfiUsbMsgBusEventSpeed:
       mCurrentBusSpeed = Payload.busspd;
       DEBUG ((DEBUG_INFO, "Update Bus Speed to %d \n", (UINTN)mCurrentBusSpeed));
+      if ((Data == NULL) || (DataSize == NULL)) {
+        return EFI_INVALID_PARAMETER;
+      }
+      if (*DataSize < sizeof (UINT32)) {
+        *DataSize = sizeof (UINT32);
+        return EFI_BUFFER_TOO_SMALL;
+      }
       *Event = 9;
+      *DataSize = sizeof (UINT32);
       CopyMem (Data, &Payload, sizeof (UINT32));
       break;
 
@@ -275,7 +315,7 @@ UsbDeviceControlGetDescriptor (
   OUT VOID                             **Descriptor
   )
 {
-  if (Descriptor == NULL || mDeviceDescriptors == NULL) {
+  if ((Descriptor == NULL) || (mDeviceDescriptors == NULL) || (SpeedIndex > UsbBusSpeedMaximum)) {
     return EFI_INVALID_PARAMETER;
   }
 
@@ -462,7 +502,7 @@ UsbDeviceControlDxeEntryPoint (
                   &mUsbDeviceControl
                   );
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "Failed to install Usb device control protocal: %r \n", Status));
+    DEBUG ((DEBUG_ERROR, "Failed to install Usb device control protocol: %r \n", Status));
   }
 
   PostCode (POSTCODE_USB_DEV_CONTROL_DONE);

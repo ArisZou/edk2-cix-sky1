@@ -243,8 +243,6 @@ CreateSetupManagerForm (
   VOID                *EndOpCodeHandle;
   EFI_IFR_GUID_LABEL  *StartLabel;
   EFI_IFR_GUID_LABEL  *EndLabel;
-  BOOLEAN             AddNetworkMenu;
-  UINTN               AddItemCount;
   // UINTN               NewStringLen;
   // EFI_STRING          NewStringTitle;
   CHAR16            *DevicePathStr;
@@ -261,9 +259,7 @@ CreateSetupManagerForm (
   BufferSize = 0;
   Buffer     = NULL;
 
-  HiiHandle      = gSetupManagerPrivate.HiiHandle;
-  AddNetworkMenu = FALSE;
-  AddItemCount   = 0;
+  HiiHandle = gSetupManagerPrivate.HiiHandle;
   //
   // Allocate space for creation of UpdateData Buffer
   //
@@ -291,7 +287,11 @@ CreateSetupManagerForm (
   // Get all the Hii handles
   //
   HiiHandles = HiiGetHiiHandles (NULL);
-  ASSERT (HiiHandles != NULL);
+  if (HiiHandles == NULL) {
+    HiiFreeOpCodeHandle (StartOpCodeHandle);
+    HiiFreeOpCodeHandle (EndOpCodeHandle);
+    return;
+  }
 
   //
   // Search for formset of each class type
@@ -321,20 +321,26 @@ CreateSetupManagerForm (
         String = HiiGetString (HiiHandles[Index], ((EFI_IFR_FORM_SET *)Ptr)->FormSetTitle, NULL);
         if (String == NULL) {
           String = HiiGetString (HiiHandle, STRING_TOKEN (STR_MISSING_STRING), NULL);
-          ASSERT (String != NULL);
         }
 
-        Token = HiiSetString (HiiHandle, 0, String, NULL);
-        FreePool (String);
+        if (String != NULL) {
+          Token = HiiSetString (HiiHandle, 0, String, NULL);
+          FreePool (String);
+        } else {
+          Token = 0;
+        }
 
         String = HiiGetString (HiiHandles[Index], ((EFI_IFR_FORM_SET *)Ptr)->Help, NULL);
         if (String == NULL) {
           String = HiiGetString (HiiHandle, STRING_TOKEN (STR_MISSING_STRING), NULL);
-          ASSERT (String != NULL);
         }
 
-        TokenHelp = HiiSetString (HiiHandle, 0, String, NULL);
-        FreePool (String);
+        if (String != NULL) {
+          TokenHelp = HiiSetString (HiiHandle, 0, String, NULL);
+          FreePool (String);
+        } else {
+          TokenHelp = 0;
+        }
 
         CopyMem (&FormSetGuid, &((EFI_IFR_FORM_SET *)Ptr)->Guid, sizeof (EFI_GUID));
 
@@ -384,19 +390,27 @@ CreateSetupManagerForm (
   FreePool (HiiHandles);
 }
 
+STATIC
 VOID
 AsciiToUnicode (
   IN    CHAR8   *AsciiString,
-  IN    CHAR16  *UnicodeString
+  OUT   CHAR16  *UnicodeString,
+  IN    UINTN   MaxUnicodeChars
   )
 {
-  UINT8  Index;
+  UINTN  Index;
+
+  if ((AsciiString == NULL) || (UnicodeString == NULL) || (MaxUnicodeChars == 0)) {
+    return;
+  }
 
   Index = 0;
-  while (AsciiString[Index] != 0) {
+  while ((AsciiString[Index] != 0) && (Index < (MaxUnicodeChars - 1))) {
     UnicodeString[Index] = (CHAR16)AsciiString[Index];
     Index++;
   }
+
+  UnicodeString[Index] = L'\0';
 }
 
 STATIC
@@ -451,29 +465,31 @@ InitializeHardwareInfo (
   EC_PLATFORM_PROTOCOL   *pEcPlatformProtocol = NULL;
   EC_RESPONSE            EcResponse;
   CHAR8                  DateBuf[11]   = { 0 };
-  CHAR16                 NewString[11] = { 0 };
+  CHAR16                 NewString[64] = { 0 };
   PMIC_VERSION_INFO      PmicVerInfo;
   UINT8                  Index;
 
   Status = gBS->LocateProtocol (&gCixSocInfoProtocolGuid, NULL, (VOID **)&pCixSocInfoProtocol);
-  if (EFI_ERROR (Status)) {
+  if (EFI_ERROR (Status) || (pCixSocInfoProtocol == NULL)) {
     DEBUG ((DEBUG_ERROR, "Locate Protocol failed for %g\n", &gCixSocInfoProtocolGuid));
     return;
   }
 
   HiiHandle = gSetupManagerPrivate.HiiHandle;
 
-  ZeroMem (DateBuf, sizeof (DateBuf));
-  ZeroMem (NewString, sizeof (NewString));
-  AsciiSPrint ((CHAR8 *)DateBuf, sizeof (DateBuf), "%dGB", pCixSocInfoProtocol->MemInfo->TotalSize/1024);
-  AsciiToUnicode (DateBuf, NewString);
-  HiiSetString (HiiHandle, STRING_TOKEN (STR_MEMORY_SIZE_VALUE), NewString, NULL);
+  if (pCixSocInfoProtocol->MemInfo != NULL) {
+    ZeroMem (DateBuf, sizeof (DateBuf));
+    ZeroMem (NewString, sizeof (NewString));
+    AsciiSPrint ((CHAR8 *)DateBuf, sizeof (DateBuf), "%dGB", pCixSocInfoProtocol->MemInfo->TotalSize/1024);
+    AsciiToUnicode (DateBuf, NewString, ARRAY_SIZE (NewString));
+    HiiSetString (HiiHandle, STRING_TOKEN (STR_MEMORY_SIZE_VALUE), NewString, NULL);
 
-  ZeroMem (DateBuf, sizeof (DateBuf));
-  ZeroMem (NewString, sizeof (NewString));
-  AsciiSPrint ((CHAR8 *)DateBuf, sizeof (DateBuf), "%dMHz", pCixSocInfoProtocol->MemInfo->MaxFreq*2);
-  AsciiToUnicode (DateBuf, NewString);
-  HiiSetString (HiiHandle, STRING_TOKEN (STR_MEMORY_FREQ_VALUE), NewString, NULL);
+    ZeroMem (DateBuf, sizeof (DateBuf));
+    ZeroMem (NewString, sizeof (NewString));
+    AsciiSPrint ((CHAR8 *)DateBuf, sizeof (DateBuf), "%dMHz", pCixSocInfoProtocol->MemInfo->MaxFreq*2);
+    AsciiToUnicode (DateBuf, NewString, ARRAY_SIZE (NewString));
+    HiiSetString (HiiHandle, STRING_TOKEN (STR_MEMORY_FREQ_VALUE), NewString, NULL);
+  }
 
   Status = gBS->LocateProtocol (&gCixEcPlatformProtocolGuid, NULL, (VOID **)&pEcPlatformProtocol);
   if (EFI_ERROR (Status)) {
@@ -565,7 +581,7 @@ InitializeHardwareInfo (
       EcResponse.PdVer.Pd1Ver & 0xFF,
       (EcResponse.PdVer.Pd1Ver & 0xFF00) >> 8
       );
-    AsciiToUnicode (DateBuf, NewString);
+    AsciiToUnicode (DateBuf, NewString, ARRAY_SIZE (NewString));
     HiiSetString (HiiHandle, STRING_TOKEN (STR_PD_VER_VALUE), NewString, NULL);
   }
 

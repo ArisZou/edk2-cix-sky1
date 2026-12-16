@@ -96,15 +96,23 @@ struct _CIX_EC_PLATFORM_PROTOCOL {
   CIX_EC_PLATFORM_ACTION      PrepareEc;
 };
 
+#define PM_I2C_BUSY_TIMEOUT_US   100000
+#define PM_I2C_POLL_INTERVAL_US  10
+
 /**
   Initialize PM I2C controller configuration.
+
+  @retval EFI_SUCCESS  I2C controller initialized or already configured.
+  @retval EFI_TIMEOUT  Timed out waiting for I2C bus to become idle.
 **/
 STATIC
-VOID
+EFI_STATUS
 PmConfigInitHardware (
   VOID
   )
 {
+  UINTN  Timeout;
+
   MmioRead32 (PM_I2C_REG_FE8);
 
   if (((MmioRead32 (PM_I2C_REG_ENABLE) & BIT0) != 0) &&
@@ -112,14 +120,19 @@ PmConfigInitHardware (
       (MmioRead32 (PM_I2C_REG_TIMING_LOW) == 0x36) &&
       (MmioRead32 (PM_I2C_REG_TIMING_HIGH) == 0x10))
   {
-    return;
+    return EFI_SUCCESS;
   }
 
   //
-  // Wait until I2C bus is not busy (bit 7 clear)
+  // Wait until I2C bus is not busy (bit 7 set) with bounded timeout
   //
+  Timeout = PM_I2C_BUSY_TIMEOUT_US / PM_I2C_POLL_INTERVAL_US;
   while ((MmioRead32 (PM_I2C_REG_STATUS) & BIT7) == 0) {
-    // Poll status register
+    if (Timeout-- == 0) {
+      DEBUG ((DEBUG_ERROR, "%a: Timed out waiting for PM I2C idle\n", __func__));
+      return EFI_TIMEOUT;
+    }
+    gBS->Stall (PM_I2C_POLL_INTERVAL_US);
   }
 
   MmioWrite32 (PM_I2C_REG_ENABLE, 0);
@@ -128,6 +141,8 @@ PmConfigInitHardware (
   MmioWrite32 (PM_I2C_REG_SLAVE_ADDR, 0x70);
   MmioWrite32 (PM_I2C_REG_04, 0);
   MmioWrite32 (PM_I2C_REG_ENABLE, 0x301);
+
+  return EFI_SUCCESS;
 }
 
 /**
@@ -285,7 +300,11 @@ PmConfigUpdateCallback (
   }
 
   ZeroMem (EcContext, sizeof (EcContext));
-  EcPlatformProto->PrepareEc (EcPlatformProto, EcContext);
+  Status = EcPlatformProto->PrepareEc (EcPlatformProto, EcContext);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "%a: PrepareEc failed: %r\n", __func__, Status));
+    goto Exit;
+  }
 
   //
   // Update header and calculate checksums
@@ -306,7 +325,10 @@ PmConfigUpdateCallback (
   //
   // Write updated PM configuration image
   //
-  PmConfigProto->Transfer (4, PmConfigBuf, PM_CONFIG_BUFFER_SIZE, 1, 0);
+  Status = PmConfigProto->Transfer (4, PmConfigBuf, PM_CONFIG_BUFFER_SIZE, 1, 0);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "%a: PM config transfer failed: %r\n", __func__, Status));
+  }
 
 Exit:
   if (PmConfigBuf != NULL) {
@@ -341,7 +363,10 @@ PmConfigUpdateDxeEntryPoint (
   //
   // Configure hardware PM registers
   //
-  PmConfigInitHardware ();
+  Status = PmConfigInitHardware ();
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
 
   //
   // Create event for PM config update on setup changes

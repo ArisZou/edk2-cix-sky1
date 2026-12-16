@@ -211,7 +211,10 @@ PmConfigApplyLiveFanDuty (
   if ((Duty >= 1) && (Duty <= 100)) {
     ZeroMem (&Params, sizeof (Params));
     Params.ThermalAutoFanCtl.FanAutoFlg = 0;  // manual mode
-    Ec->Transfer (Ec, EC_COMMAND_SET_THERMAL_AUTO_FAN_CTL, &Params, NULL);
+    Status = Ec->Transfer (Ec, EC_COMMAND_SET_THERMAL_AUTO_FAN_CTL, &Params, NULL);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
 
     ZeroMem (&Params, sizeof (Params));
     Params.PwmSetDuty.Duty    = Duty;

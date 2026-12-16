@@ -100,6 +100,10 @@ Sky1ClockRateGet (
     return EFI_UNSUPPORTED;
   }
 
+  if (Rate == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   Status = mScmiClock2Protocol->RateGet (mScmiClock2Protocol, ClockId, Rate);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, " clock [%d] RateGet failed.\n", ClockId));
