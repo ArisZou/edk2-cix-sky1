@@ -31,6 +31,17 @@
 #define OFF_WDT_TIMEOUT        0xD47
 #define OFF_OPP_100M_ENABLE    0xD4B
 
+#define PMCF_THERMAL_TRIP_MIN_C   75U
+#define PMCF_THERMAL_TRIP_MAX_C   115U
+#define PMCF_SPT_FAST_MIN_MW      15000U
+#define PMCF_SPT_FAST_MAX_MW      65000U
+#define PMCF_SPT_SLOW_MIN_MW      15000U
+#define PMCF_SPT_SLOW_MAX_MW      55000U
+#define PMCF_SPT_DIE_MIN_C        60U
+#define PMCF_SPT_DIE_MAX_C        105U
+#define PMCF_WDT_MIN_SEC          5U
+#define PMCF_WDT_MAX_SEC          60U
+
 STATIC EFI_GUID  mPmConfigVarGuid = PM_CONFIG_VAR_GUID;
 
 STATIC VOID
@@ -100,6 +111,24 @@ ComputePmcfChecksum (
   }
 }
 
+STATIC UINT16
+ClampU16 (
+  IN UINT16  Value,
+  IN UINT16  MinValue,
+  IN UINT16  MaxValue
+  )
+{
+  if (Value < MinValue) {
+    return MinValue;
+  }
+
+  if (Value > MaxValue) {
+    return MaxValue;
+  }
+
+  return Value;
+}
+
 STATIC VOID
 ShowPmPopup (
   IN EFI_HII_HANDLE  HiiHandle,
@@ -112,6 +141,41 @@ ShowPmPopup (
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiHiiPopupProtocolGuid, NULL, (VOID **)&Popup)) && (Popup != NULL)) {
     Popup->CreatePopup (Popup, EfiHiiPopupStyleInfo, EfiHiiPopupTypeOk, HiiHandle, MsgToken, &Selection);
   }
+}
+
+STATIC BOOLEAN
+ConfirmPmcfFlashWrite (
+  IN EFI_HII_HANDLE  HiiHandle
+  )
+{
+  EFI_STATUS                Status;
+  EFI_HII_POPUP_PROTOCOL    *Popup;
+  EFI_HII_POPUP_SELECTION   Selection;
+
+  //
+  // Fail closed: require an explicit Warning Yes/No confirmation before any
+  // write to SPI NOR.  If no popup protocol is available, do not touch flash.
+  //
+  Popup     = NULL;
+  Selection = EfiHiiPopupSelectionNo;
+  Status    = gBS->LocateProtocol (&gEfiHiiPopupProtocolGuid, NULL, (VOID **)&Popup);
+  if (EFI_ERROR (Status) || (Popup == NULL)) {
+    return FALSE;
+  }
+
+  Status = Popup->CreatePopup (
+                    Popup,
+                    EfiHiiPopupStyleWarning,
+                    EfiHiiPopupTypeYesNo,
+                    HiiHandle,
+                    STRING_TOKEN (STR_PMCF_WARN_FLASH),
+                    &Selection
+                    );
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  return (BOOLEAN)(Selection == EfiHiiPopupSelectionYes);
 }
 
 STATIC EFI_STATUS
@@ -239,6 +303,15 @@ PmConfigApplyToSpi (
   UINT8                 *Buf;
   UINT32                Length;
   UINT32                Sig;
+  UINT16                ThermalTripC;
+  UINT16                SptFastPowerMw;
+  UINT16                SptSlowPowerMw;
+  UINT16                SptDieTempC;
+  UINT16                WdtTimeoutSec;
+
+  if (!ConfirmPmcfFlashWrite (HiiHandle)) {
+    return EFI_ABORTED;
+  }
 
   ZeroMem (&Cfg, sizeof (Cfg));
   if (!HiiGetBrowserData (&mPmConfigVarGuid, PM_CONFIG_VAR_NAME, sizeof (Cfg), (UINT8 *)&Cfg)) {
@@ -276,8 +349,18 @@ PmConfigApplyToSpi (
     return EFI_VOLUME_CORRUPTED;
   }
 
+  //
+  // Clamp every runtime-configurable field to its safe hardware range before
+  // writing it into the PMCF image.
+  //
+  ThermalTripC    = ClampU16 (Cfg.ThermalTripC, PMCF_THERMAL_TRIP_MIN_C, PMCF_THERMAL_TRIP_MAX_C);
+  SptFastPowerMw  = ClampU16 (Cfg.SptFastPowerMw, PMCF_SPT_FAST_MIN_MW, PMCF_SPT_FAST_MAX_MW);
+  SptSlowPowerMw  = ClampU16 (Cfg.SptSlowPowerMw, PMCF_SPT_SLOW_MIN_MW, PMCF_SPT_SLOW_MAX_MW);
+  SptDieTempC     = ClampU16 (Cfg.SptDieTempC, PMCF_SPT_DIE_MIN_C, PMCF_SPT_DIE_MAX_C);
+  WdtTimeoutSec   = Cfg.WdtTimeoutSec;
+
   if (Cfg.ThermalTripMode == 1) {
-    WriteU32 (Buf, OFF_THERMAL_TRIP_SOC, PackConfigData (TRUE, Cfg.ThermalTripC));
+    WriteU32 (Buf, OFF_THERMAL_TRIP_SOC, PackConfigData (TRUE, ThermalTripC));
   } else {
     WriteU32 (Buf, OFF_THERMAL_TRIP_SOC, PackConfigData (FALSE, 0));
   }
@@ -322,9 +405,9 @@ PmConfigApplyToSpi (
   } else if ((Cfg.SptMaskMode == 2) || (Cfg.SptMaskMode == 3)) {
     UINT32  Mask = (Cfg.SptMaskMode == 2) ? 0x3U : 0xFU;
     WriteU32 (Buf, OFF_SPT_ENABLE_MASK, PackConfigData (TRUE, Mask));
-    WriteU32 (Buf, OFF_SPT_SETPOINT_FAST, PackConfigData (TRUE, Cfg.SptFastPowerMw));
-    WriteU32 (Buf, OFF_SPT_SETPOINT_SLOW, PackConfigData (TRUE, Cfg.SptSlowPowerMw));
-    WriteU32 (Buf, OFF_SPT_SETPOINT_DIE, PackConfigData (TRUE, Cfg.SptDieTempC));
+    WriteU32 (Buf, OFF_SPT_SETPOINT_FAST, PackConfigData (TRUE, SptFastPowerMw));
+    WriteU32 (Buf, OFF_SPT_SETPOINT_SLOW, PackConfigData (TRUE, SptSlowPowerMw));
+    WriteU32 (Buf, OFF_SPT_SETPOINT_DIE, PackConfigData (TRUE, SptDieTempC));
   } else {
     WriteU32 (Buf, OFF_SPT_ENABLE_MASK, PackConfigData (FALSE, 0));
     WriteU32 (Buf, OFF_SPT_SETPOINT_FAST, PackConfigData (FALSE, 0));
@@ -332,10 +415,11 @@ PmConfigApplyToSpi (
     WriteU32 (Buf, OFF_SPT_SETPOINT_DIE, PackConfigData (FALSE, 0));
   }
 
-  if (Cfg.WdtTimeoutSec > 0) {
-    WriteU32 (Buf, OFF_WDT_TIMEOUT, PackConfigData (TRUE, (UINT32)Cfg.WdtTimeoutSec * 1000000U));
-  } else {
+  if (WdtTimeoutSec == 0) {
     WriteU32 (Buf, OFF_WDT_TIMEOUT, PackConfigData (TRUE, 5000000U));
+  } else {
+    WdtTimeoutSec = ClampU16 (WdtTimeoutSec, PMCF_WDT_MIN_SEC, PMCF_WDT_MAX_SEC);
+    WriteU32 (Buf, OFF_WDT_TIMEOUT, PackConfigData (TRUE, (UINT32)WdtTimeoutSec * 1000000U));
   }
 
   ComputePmcfChecksum (Buf, Length, NULL, NULL);
@@ -362,6 +446,10 @@ PmConfigResetStockSpi (
   UINT8                 *Buf;
   UINT32                Crc1;
   UINT32                Crc2;
+
+  if (!ConfirmPmcfFlashWrite (HiiHandle)) {
+    return EFI_ABORTED;
+  }
 
   Status = LocateNorFlashDiskIo (&DiskIo, &MediaId);
   if (EFI_ERROR (Status)) {

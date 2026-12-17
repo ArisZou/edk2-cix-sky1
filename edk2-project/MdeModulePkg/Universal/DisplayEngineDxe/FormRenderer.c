@@ -230,6 +230,9 @@ DrawBreadcrumbTrail (
     INTN                           SegW;
 
     if (Idx > Start) {
+      if ((CurX + SepW) > (X + MaxWidth)) {
+        break;
+      }
       FontDrawString (&mCanvas, CurX, Y, Sep, LAYOUT_FONT_SCALE, COLOR_TEXT_DIM);
       CurX += SepW;
     }
@@ -240,11 +243,7 @@ DrawBreadcrumbTrail (
     }
     Color = (Idx + 1 == mBreadcrumbCount) ? LastColor : COLOR_TEXT_SECONDARY;
     SegW  = FontMeasureString (mBreadcrumbs[Idx].Title, LAYOUT_FONT_SCALE);
-    if (Idx + 1 == mBreadcrumbCount) {
-      DrawStringEllipsis (&mCanvas, CurX, Y, mBreadcrumbs[Idx].Title, SegMaxW, LAYOUT_FONT_SCALE, Color);
-    } else {
-      FontDrawString (&mCanvas, CurX, Y, mBreadcrumbs[Idx].Title, LAYOUT_FONT_SCALE, Color);
-    }
+    DrawStringEllipsis (&mCanvas, CurX, Y, mBreadcrumbs[Idx].Title, SegMaxW, LAYOUT_FONT_SCALE, Color);
     CurX += (SegW < SegMaxW) ? SegW : SegMaxW;
   }
 }
@@ -3440,9 +3439,6 @@ GuiRenderForm (
     mBreadcrumbCount = 0;
   }
   UpdateBreadcrumbTrail (FormData, FormTitle);
-  if (FormData->SettingChangedFlag) {
-    mFormModified = TRUE;
-  }
 
   ItemCount = 0;
   Selected  = 0;
@@ -3598,6 +3594,10 @@ GuiRenderForm (
       INTN  BadgeH;
       INTN  BadgeX;
       INTN  BadgeY;
+      INTN  RightEdge;
+      INTN  BadgeGap;
+      INTN  MinTitleW;
+      INTN  MaxTeleW;
 
       if (NeedFullRedraw) {
         CanvasClear (&mCanvas, COLOR_BG_MAIN);
@@ -3610,24 +3610,11 @@ GuiRenderForm (
         if (HeaderAvail < 40) {
           HeaderAvail = 40;
         }
+        RightEdge = (INTN)mCanvas.Width - LAYOUT_PADDING;
+        BadgeGap  = 16;
 
         TelemetryFormatHeader (HeaderText, sizeof (HeaderText));
         TeleW = FontMeasureString (HeaderText, LAYOUT_FONT_SCALE);
-        if (TeleW > (HeaderAvail / 2)) {
-          TeleDrawW = HeaderAvail / 2;
-          if (TeleDrawW < 120) {
-            TeleDrawW = 120;
-          }
-        } else {
-          TeleDrawW = TeleW;
-        }
-        if (TeleDrawW > HeaderAvail - 80) {
-          TeleDrawW = HeaderAvail - 80;
-          if (TeleDrawW < 1) {
-            TeleDrawW = 1;
-          }
-        }
-        TeleX = (INTN)mCanvas.Width - LAYOUT_PADDING - TeleDrawW;
 
         BadgeW = 0;
         BadgeH = 32;
@@ -3635,19 +3622,43 @@ GuiRenderForm (
         BadgeY = (LAYOUT_HEADER_H - BadgeH) / 2 - 1;
         if (mFormModified) {
           BadgeW = FontMeasureString (mChrome->UnsavedBadge, LAYOUT_FONT_SCALE) + 24;
-          BadgeX = TeleX - 16 - BadgeW;
-          if (BadgeX < (LAYOUT_PADDING + 120)) {
-            BadgeX = LAYOUT_PADDING + 120;
+          if (BadgeW > HeaderAvail) {
+            BadgeW = HeaderAvail;
           }
         }
 
-        if (mFormModified) {
-          TitleMaxW = BadgeX - 16 - LAYOUT_PADDING;
-        } else {
-          TitleMaxW = HeaderAvail - TeleDrawW - 24;
+        //
+        // Reserve the right-side telemetry and * Unsaved badge first so the
+        // left breadcrumb can only clip/ellipsize inside the remaining space.
+        //
+        MinTitleW = 120;
+        if (MinTitleW > (HeaderAvail / 3)) {
+          MinTitleW = HeaderAvail / 3;
         }
-        if (TitleMaxW < 40) {
-          TitleMaxW = 40;
+        MaxTeleW = HeaderAvail - MinTitleW;
+        if (BadgeW > 0) {
+          MaxTeleW -= (BadgeW + BadgeGap);
+        }
+        if (MaxTeleW < 1) {
+          MaxTeleW = 1;
+        }
+        TeleDrawW = (TeleW < MaxTeleW) ? TeleW : MaxTeleW;
+        if (TeleDrawW < 1) {
+          TeleDrawW = 1;
+        }
+        TeleX = RightEdge - TeleDrawW;
+
+        if (mFormModified && (BadgeW > 0)) {
+          BadgeX = TeleX - BadgeGap - BadgeW;
+          if (BadgeX < LAYOUT_PADDING) {
+            BadgeX = LAYOUT_PADDING;
+          }
+          TitleMaxW = BadgeX - BadgeGap - LAYOUT_PADDING;
+        } else {
+          TitleMaxW = TeleX - BadgeGap - LAYOUT_PADDING;
+        }
+        if (TitleMaxW < 0) {
+          TitleMaxW = 0;
         }
 
         DrawBreadcrumbTrail (
@@ -3954,7 +3965,7 @@ GuiRenderForm (
                   return EFI_SUCCESS;
                 }
               } else if (Idx == 1) {
-                if (!mFormModified && !FormData->SettingChangedFlag) {
+                if (!mFormModified) {
                   if (FormTitle != NULL) {
                     FreePool (FormTitle);
                   }
@@ -4060,10 +4071,14 @@ GuiRenderForm (
           if (Op == EFI_IFR_ONE_OF_OP) {
             EFI_HII_VALUE  Chosen;
             if (RunOneOfModal (FormData, Stmt, &Chosen)) {
+              if (HiiValueToUint64 (Chosen.Type, &Chosen.Value) !=
+                  HiiValueToUint64 (Stmt->CurrentValue.Type, &Stmt->CurrentValue.Value))
+              {
+                mFormModified = TRUE;
+              }
               if (FormTitle != NULL) {
                 FreePool (FormTitle);
               }
-              mFormModified = TRUE;
               UserInputData->SelectedStatement = Stmt;
               CopyMem (&UserInputData->InputValue, &Chosen, sizeof (EFI_HII_VALUE));
               return EFI_SUCCESS;
@@ -4090,10 +4105,14 @@ GuiRenderForm (
           if (Op == EFI_IFR_NUMERIC_OP) {
             EFI_HII_VALUE  Chosen;
             if (RunNumericModal (FormData, Stmt, &Chosen)) {
+              if (HiiValueToUint64 (Chosen.Type, &Chosen.Value) !=
+                  HiiValueToUint64 (Stmt->CurrentValue.Type, &Stmt->CurrentValue.Value))
+              {
+                mFormModified = TRUE;
+              }
               if (FormTitle != NULL) {
                 FreePool (FormTitle);
               }
-              mFormModified = TRUE;
               UserInputData->SelectedStatement = Stmt;
               CopyMem (&UserInputData->InputValue, &Chosen, sizeof (EFI_HII_VALUE));
               return EFI_SUCCESS;
@@ -4119,7 +4138,7 @@ GuiRenderForm (
           return EFI_SUCCESS;
         }
       } else if (Event.Type == GuiInputEsc) {
-        if (!mFormModified && !FormData->SettingChangedFlag) {
+        if (!mFormModified) {
           if (FormTitle != NULL) {
             FreePool (FormTitle);
           }
@@ -4157,6 +4176,7 @@ GuiExitDisplay (
   )
 {
   mBreadcrumbCount   = 0;
+  mFormModified      = FALSE;
   mShowSystemSummary = FALSE;
   if (mCanvasReady) {
     CanvasClear (&mCanvas, GUI_RGB (0, 0, 0));

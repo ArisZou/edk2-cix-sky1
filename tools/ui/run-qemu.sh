@@ -5,20 +5,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="${EDK2CIX_IMAGE:-edk2-cix-build}"
 TAG="$(sha256sum "$ROOT/docker/Dockerfile" | cut -c1-12)"
 
-REC_MODE="portal"
-REC_OUT="${HOME}/Videos/uefi-ui-$(date +%Y%m%d-%H%M%S).mp4"
 for arg in "$@"; do
   case "$arg" in
-    --no-record)             REC_MODE="" ;;
-    --reset-vars)            rm -f /tmp/opi6-qemu-vars.fd /tmp/opi6-qemu-esp/.seeded ;;
-    --record)                REC_MODE="portal" ;;
-    --screen|--record-screen) REC_MODE="screen" ;;
-    --out=*)                 REC_OUT="${arg#*=}" ;;
+    --no-record)  ;;
+    --reset-vars) rm -f /tmp/opi6-qemu-vars.fd /tmp/opi6-qemu-esp/.seeded ;;
     --help|-h)
-      echo "Usage: $0 [--screen | --no-record] [--out=/path/to/video.mp4]"
-      echo "  (default)        Record QEMU window via gpu-screen-recorder (AV1 -> ~/Videos/)"
-      echo "  --screen         Record primary monitor via gpu-screen-recorder (AV1, no picker)"
-      echo "  --no-record      Launch QEMU without recording"
+      echo "Usage: $0 [--no-record] [--reset-vars]"
+      echo "  --no-record   Accepted for compatibility (QEMU is always launched directly)"
+      echo "  --reset-vars  Recreate persistent QEMU variables and boot entries"
       exit 0
       ;;
     *) echo "Unknown option: $arg" >&2; exit 1 ;;
@@ -54,6 +48,11 @@ def write_if_changed(path, text):
     tmp.write_text(text)
     tmp.replace(path)
 
+def replace_once(text, old, new):
+    if old not in text:
+        raise SystemExit(f"generator: expected text not found:\n{old}")
+    return text.replace(old, new, 1)
+
 fvmain = (root / "edk2/ArmVirtPkg/ArmVirtQemuFvMain.fdf.inc").read_text()
 fvmain = fvmain.replace("!include NetworkPkg/Network.fdf.inc", "# skipped Network.fdf.inc")
 fvmain = fvmain.replace(
@@ -63,6 +62,20 @@ fvmain = fvmain.replace(
     "  INF MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n",
 )
 fvmain = fvmain.replace("  INF MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf\n", "")
+# QEMU-only Sky1 mock (protocols, setup variables, in-memory PMCF flash)
+fvmain = replace_once(
+    fvmain,
+    "  INF MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf\n",
+    "  INF MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf\n"
+    "  INF tools/ui/MockSky1/MockSky1Dxe.inf\n",
+)
+# Real SetupManagerDxe from edk2-project (resolved through PACKAGES_PATH)
+fvmain = replace_once(
+    fvmain,
+    "  INF MdeModulePkg/Universal/SetupBrowserDxe/SetupBrowserDxe.inf\n",
+    "  INF MdeModulePkg/Universal/SetupBrowserDxe/SetupBrowserDxe.inf\n"
+    "  INF Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerDxe.inf\n",
+)
 write_if_changed(build / "ArmVirtUiTestFvMain.fdf.inc", fvmain)
 
 fdf = (root / "edk2/ArmVirtPkg/ArmVirtQemu.fdf").read_text()
@@ -76,6 +89,11 @@ dsc = dsc.replace("FLASH_DEFINITION               = ArmVirtPkg/ArmVirtQemu.fdf",
                   "FLASH_DEFINITION               = Build/ArmVirtUiTest.fdf")
 dsc = dsc.replace("!include NetworkPkg/NetworkComponents.dsc.inc", "# skipped NetworkComponents.dsc.inc")
 dsc = dsc.replace(
+    "  DEFINE SECURE_BOOT_ENABLE      = FALSE",
+    "  DEFINE SECURE_BOOT_ENABLE      = TRUE",
+)
+dsc = replace_once(
+    dsc,
     "  MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf\n",
     "  MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf\n"
     "  MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf\n"
@@ -89,6 +107,101 @@ dsc = dsc.replace(
     "# skipped UefiPxeBcDxe",
 )
 dsc = dsc.replace("  MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf\n", "")
+# SetupManagerDxe reads these as FixedPcdGet8(), so move them out of the
+# ArmVirtQemu dynamic PCD section into PcdsFixedAtBuild below.
+dsc = replace_once(
+    dsc,
+    "  gEfiNetworkPkgTokenSpaceGuid.PcdIPv4PXESupport|0x01\n"
+    "  gEfiNetworkPkgTokenSpaceGuid.PcdIPv6PXESupport|0x01\n",
+    "  # PcdIPv4PXESupport/PcdIPv6PXESupport moved to PcdsFixedAtBuild.common\n",
+)
+# QEMU-only mock libraries for CIX SetupManagerDxe
+dsc = replace_once(
+    dsc,
+    "[LibraryClasses.common]\n",
+    "[LibraryClasses.common]\n"
+    "  CsuPmIpcLib|tools/ui/MockSky1/MockCsuPmIpcLib.inf\n"
+    "  CpuInfoLib|tools/ui/MockSky1/MockCpuInfoLib.inf\n",
+)
+# Real SetupManagerDxe + QEMU-only Sky1 mock
+dsc = replace_once(
+    dsc,
+    "  MdeModulePkg/Universal/SetupBrowserDxe/SetupBrowserDxe.inf\n",
+    "  MdeModulePkg/Universal/SetupBrowserDxe/SetupBrowserDxe.inf\n"
+    "  Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerDxe.inf\n"
+    "  tools/ui/MockSky1/MockSky1Dxe.inf\n",
+)
+# Match OPI6Plus BuildOptions (x4 RP0 slot labels/options in PcieConfig.hfr)
+dsc = replace_once(
+    dsc,
+    "[BuildOptions]\n",
+    "[BuildOptions]\n"
+    "  GCC:*_*_*_VFRPP_FLAGS           = -DPCIE_RP0_X4_SLOT\n",
+)
+# SetupManagerDxe PCD defaults matching the OPI6Plus board
+dsc = replace_once(
+    dsc,
+    "[PcdsFixedAtBuild.common]\n",
+    "[PcdsFixedAtBuild.common]\n"
+    "  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString|L\"OPI6Plus-QEMU\"\n"
+    "  gCixTokenSpaceGuid.PcdSystemTableSelect|0x00\n"
+    "  gCixTokenSpaceGuid.PcdSocWatchdogTimer|0x01\n"
+    "  gCixTokenSpaceGuid.PcdI2cCtrlEn|0xF7\n"
+    "  gCixTokenSpaceGuid.PcdI2c0En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c0BusFreq|400000\n"
+    "  gCixTokenSpaceGuid.PcdI2c1En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c1BusFreq|100000\n"
+    "  gCixTokenSpaceGuid.PcdI2c2En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c2BusFreq|100000\n"
+    "  gCixTokenSpaceGuid.PcdI2c3En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c3BusFreq|400000\n"
+    "  gCixTokenSpaceGuid.PcdI2c4En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c4BusFreq|100000\n"
+    "  gCixTokenSpaceGuid.PcdI2c5En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c5BusFreq|100000\n"
+    "  gCixTokenSpaceGuid.PcdI2c6En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c6BusFreq|50000\n"
+    "  gCixTokenSpaceGuid.PcdI2c7En|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdI2c7BusFreq|100000\n"
+    "  gCixTokenSpaceGuid.PcdUsb2Control0Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsb2Control1Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsb2Control2Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsb2Control3Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsb3Control0Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsb3Control0DataRole|FALSE\n"
+    "  gCixTokenSpaceGuid.PcdUsb3Control1Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsbCDrdControl0Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsbCDrdControl0DataRole|FALSE\n"
+    "  gCixTokenSpaceGuid.PcdUsbCControl0Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsbCControl1Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdUsbCControl2Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort0Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort1Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort2Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort3Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort4Enable|TRUE\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort0MaxSpeed|0x03\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort1MaxSpeed|0x03\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort2MaxSpeed|0x03\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort3MaxSpeed|0x03\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort4MaxSpeed|0x03\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort0LaneNum|0x02\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort1LaneNum|0x02\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort2LaneNum|0x00\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort3LaneNum|0x00\n"
+    "  gCixTokenSpaceGuid.PcdPcieRootPort4LaneNum|0x00\n"
+    "  gCixTokenSpaceGuid.PcdGmac0Enable|FALSE\n"
+    "  gCixTokenSpaceGuid.PcdGmac1Enable|FALSE\n"
+    "  gCixTokenSpaceGuid.PcdIspCamera0Power|0x00\n"
+    "  gCixTokenSpaceGuid.PcdIspCamera1Power|0x00\n"
+    "  gCixTokenSpaceGuid.PcdIspCamera2Power|0x00\n"
+    "  gCixTokenSpaceGuid.PcdIspCamera3Power|0x00\n"
+    "  gEfiNetworkPkgTokenSpaceGuid.PcdNetworkStackSupport|FALSE\n"
+    "  gEfiNetworkPkgTokenSpaceGuid.PcdIPv4PXESupport|0x01\n"
+    "  gEfiNetworkPkgTokenSpaceGuid.PcdIPv6PXESupport|0x01\n"
+    "  gEfiNetworkPkgTokenSpaceGuid.PcdIPv4HttpSupport|TRUE\n"
+    "  gEfiNetworkPkgTokenSpaceGuid.PcdIPv6HttpSupport|TRUE\n",
+)
 write_if_changed(build / "ArmVirtUiTest.dsc", dsc)
 PY
 
@@ -97,7 +210,7 @@ docker run --rm \
   --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -e WORKSPACE=/work \
   -e EDK_TOOLS_PATH=/work/edk2/BaseTools \
-  -e PACKAGES_PATH=/work/edk2-project:/work/edk2 \
+  -e PACKAGES_PATH=/work/edk2-project:/work/edk2:/work/edk2-platforms \
   -e CONF_PATH=/work/Conf \
   -e PATH=/work/edk2/BaseTools/BinWrappers/PosixLike:/work/edk2/BaseTools/Source/C/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   -v "$ROOT:/work" -w /work \
@@ -196,32 +309,5 @@ QEMU_ARGS=(
   -display "$QEMU_DISPLAY"
 )
 
-if [[ -z "$REC_MODE" ]]; then
-  echo ">>> Launching QEMU (auto-entering UEFI Setup...) <<<"
-  exec qemu-system-aarch64 "${QEMU_ARGS[@]}"
-fi
-
-if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
-  echo "Error: gpu-screen-recorder not found in PATH." >&2
-  exit 1
-fi
-
-GSR_PID=""
-cleanup() {
-  if [[ -n "$GSR_PID" ]] && kill -0 "$GSR_PID" 2>/dev/null; then
-    echo ">>> Finalizing AV1 recording -> $REC_OUT <<<"
-    kill -INT "$GSR_PID" 2>/dev/null || true
-    wait "$GSR_PID" 2>/dev/null || true
-    echo ">>> Saved recording: $REC_OUT <<<"
-  fi
-}
-trap cleanup EXIT INT TERM
-
-mkdir -p "$(dirname "$REC_OUT")"
-echo ">>> Launching QEMU + gpu-screen-recorder (AV1 -> $REC_OUT) <<<"
-qemu-system-aarch64 "${QEMU_ARGS[@]}" &
-QEMU_PID=$!
-sleep 2
-gpu-screen-recorder -w "$REC_MODE" -k av1 -f 60 -c mp4 -q ultra -o "$REC_OUT" &
-GSR_PID=$!
-wait "$QEMU_PID" || true
+echo ">>> Launching QEMU (auto-entering UEFI Setup...) <<<"
+exec qemu-system-aarch64 "${QEMU_ARGS[@]}"

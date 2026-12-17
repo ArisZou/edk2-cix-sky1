@@ -1,0 +1,26 @@
+## @file
+#  QEMU-only CsuPmIpcLib stub for exposing SetupManagerDxe.
+#  Never included by real board DSC/FDF files.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = MockCsuPmIpcLib
+  FILE_GUID                      = 8B7C4E91-6D2A-4F3B-9A1C-2E5D7F8A9B10
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = CsuPmIpcLib
+
+[Sources]
+  MockCsuPmIpcLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
