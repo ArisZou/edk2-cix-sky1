@@ -131,7 +131,9 @@ PatchSsdtFanDutyTable (
   }
 
   Hdr = (EFI_ACPI_DESCRIPTION_HEADER *)Table;
-  if (Hdr->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) {
+  if ((Hdr->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+      (Hdr->OemTableId != SIGNATURE_64 ('S', 'K', 'Y', '1', 'E', 'D', 'K', '2')))
+  {
     return;
   }
 
@@ -225,10 +227,11 @@ InitEcDefaultSetting (
     return;
   }
 
+  ZeroMem (&Params, sizeof (Params));
+
   {
     UINT8  ManualDuty = GetManualFanDutySetting ();
     if ((ManualDuty >= 1) && (ManualDuty <= 100)) {
-      ZeroMem (&Params, sizeof (Params));
       Params.ThermalAutoFanCtl.FanAutoFlg = 0; // manual mode
       Status = Ec->Transfer (Ec, EC_COMMAND_SET_THERMAL_AUTO_FAN_CTL, &Params, NULL);
       DEBUG ((DEBUG_INFO, "EC Set Manual Fan mode Status:%r\n", Status));
@@ -632,29 +635,40 @@ UpdateFastbootSN (
 {
   EFI_STATUS                  Status;
   CHAR8                       *SysSnPtr;
-  CHAR16                      *SysSnPtr16;
+  CHAR8                       *SysSnVar;
   UINTN                       SysSnSize;
   CIX_FASTBOOT_INFO_PROTOCOL  *FastbootInfo;
 
   Status = GetVariable2 (
                          L"SystemSN",
                          &gCixGPNVGuid,
-                         (VOID **)&SysSnPtr16,
+                         (VOID **)&SysSnVar,
                          &SysSnSize
                          );
 
   if (!EFI_ERROR (Status)) {
+    if (SysSnVar == NULL) {
+      return EFI_SUCCESS;
+    }
+
     Status = gBS->LocateProtocol (&gCixFastbootInfoProtocolGuid, NULL, (VOID **)&FastbootInfo);
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "Can not locate fastboot info protocal!\n"));
+      FreePool (SysSnVar);
       return Status;
     }
-    SysSnPtr            = AllocateZeroPool (SysSnSize+1);
-    UnicodeToAscii (SysSnPtr16, SysSnSize, SysSnPtr);
-    SysSnPtr[SysSnSize] = 0;
+
+    SysSnPtr = AllocateZeroPool (SysSnSize + 1);
+    if (SysSnPtr == NULL) {
+      FreePool (SysSnVar);
+      return EFI_OUT_OF_RESOURCES;
+    }
+
+    CopyMem (SysSnPtr, SysSnVar, SysSnSize);
+    SysSnPtr[SysSnSize] = '\0';
     FastbootInfo->StrSerialNumber = SysSnPtr;
 
-    FreePool (SysSnPtr16);
+    FreePool (SysSnVar);
   }
 
   return EFI_SUCCESS;
