@@ -1,3 +1,11 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: edk2-cix <edk2-cix@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 12:00:00 +0200
+Subject: [PATCH] Platform/CIX/Sky1/AcpiSocTables: fix AMTX/RMTX mutex handling
+
+Break out of the hardware mutex loops as soon as the mutex state matches,
+instead of spinning through the delay and reporting a spurious failure.
+---
 diff --git a/Platform/CIX/Sky1/Drivers/AcpiSocTables/Dsdt-Misc.asl b/Platform/CIX/Sky1/Drivers/AcpiSocTables/Dsdt-Misc.asl
 index ef74d4ce..4e1b0631 100644
 --- a/Platform/CIX/Sky1/Drivers/AcpiSocTables/Dsdt-Misc.asl
