@@ -24,6 +24,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
 #include <Library/UefiHiiServicesLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include "FrontPage.h"
 #include "FrontPageCustomizedUiSupport.h"
 
 //
@@ -229,10 +230,13 @@ UiSupportLibCallbackHandler (
 
       case FRONT_PAGE_KEY_RESET:
         //
-        // Reset
+        // Reset after explicit modal confirmation
         //
-        gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
-        *Status = EFI_UNSUPPORTED;
+        if (UiConfirmResetNow ()) {
+          gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
+        }
+        *Status = EFI_SUCCESS;
+        break;
 
       default:
         break;

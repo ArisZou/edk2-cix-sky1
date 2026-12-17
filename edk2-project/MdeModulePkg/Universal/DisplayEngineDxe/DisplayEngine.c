@@ -10,6 +10,35 @@
 
 STATIC EFI_HANDLE  mDriverHandle = NULL;
 
+#define EDKII_UI_CONFIRM_RESET_PROTOCOL_GUID \
+  { 0x6c1f0d9a, 0x2b47, 0x4e83, { 0x9a, 0x51, 0x7d, 0xc4, 0x2e, 0x88, 0x63, 0xf0 } }
+
+typedef
+BOOLEAN
+(EFIAPI *EDKII_UI_CONFIRM_RESET)(
+  VOID
+  );
+
+typedef struct {
+  EDKII_UI_CONFIRM_RESET  ConfirmReset;
+} EDKII_UI_CONFIRM_RESET_PROTOCOL;
+
+STATIC EFI_GUID  mConfirmResetProtocolGuid = EDKII_UI_CONFIRM_RESET_PROTOCOL_GUID;
+
+STATIC
+BOOLEAN
+EFIAPI
+ProtocolConfirmReset (
+  VOID
+  )
+{
+  return GuiConfirmReset ();
+}
+
+STATIC EDKII_UI_CONFIRM_RESET_PROTOCOL  mConfirmResetProtocol = {
+  ProtocolConfirmReset
+};
+
 STATIC
 EFI_STATUS
 EFIAPI
@@ -84,6 +113,8 @@ InitializeDisplayEngine (
                 &mFormDisplayEngine,
                 &gEfiHiiPopupProtocolGuid,
                 &mHiiPopup,
+                &mConfirmResetProtocolGuid,
+                &mConfirmResetProtocol,
                 NULL
                 );
 }
@@ -101,6 +132,8 @@ UnloadDisplayEngine (
                 &mFormDisplayEngine,
                 &gEfiHiiPopupProtocolGuid,
                 &mHiiPopup,
+                &mConfirmResetProtocolGuid,
+                &mConfirmResetProtocol,
                 NULL
                 );
 }

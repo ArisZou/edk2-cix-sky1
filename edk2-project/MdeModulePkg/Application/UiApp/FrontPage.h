@@ -207,4 +207,16 @@ ExtractDevicePathFromHiiHandle (
   IN      EFI_HII_HANDLE  Handle
   );
 
+/**
+  Ask the graphical display engine to confirm a cold reset with a clean modal.
+
+  @retval TRUE   User confirmed the reset.
+  @retval FALSE  User cancelled the reset.
+**/
+BOOLEAN
+EFIAPI
+UiConfirmResetNow (
+  VOID
+  );
+
 #endif // _FRONT_PAGE_H_

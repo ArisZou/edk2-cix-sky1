@@ -20,6 +20,7 @@
 #include "Canvas.h"
 #include "Font.h"
 #include "Input.h"
+#include "Localization.h"
 #include "Telemetry.h"
 #include "Theme.h"
 
@@ -28,6 +29,151 @@
 
 STATIC GUI_CANVAS  mCanvas;
 STATIC BOOLEAN     mCanvasReady = FALSE;
+STATIC CONST GUI_CHROME_STRINGS  *mChrome = NULL;
+STATIC BOOLEAN     mFormModified = FALSE;
+
+#define MAX_BREADCRUMBS  12
+
+typedef struct {
+  EFI_HII_HANDLE  HiiHandle;
+  UINT16          FormId;
+  CHAR16          Title[128];
+} GUI_BREADCRUMB;
+
+STATIC GUI_BREADCRUMB  mBreadcrumbs[MAX_BREADCRUMBS];
+STATIC UINTN           mBreadcrumbCount = 0;
+
+STATIC
+VOID
+DrawStringEllipsis (
+  IN OUT GUI_CANVAS                     *Canvas,
+  IN     INTN                           X,
+  IN     INTN                           Y,
+  IN     CONST CHAR16                   *Str,
+  IN     INTN                           MaxWidth,
+  IN     INTN                           Scale,
+  IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
+  );
+
+STATIC
+VOID
+UpdateBreadcrumbTrail (
+  IN FORM_DISPLAY_ENGINE_FORM  *FormData,
+  IN CONST CHAR16              *Title
+  )
+{
+  UINTN         Idx;
+  UINTN         Match;
+  GUI_BREADCRUMB  *Entry;
+
+  Match = MAX_UINTN;
+  for (Idx = 0; Idx < mBreadcrumbCount; Idx++) {
+    if ((mBreadcrumbs[Idx].HiiHandle == FormData->HiiHandle) &&
+        (mBreadcrumbs[Idx].FormId == FormData->FormId))
+    {
+      Match = Idx;
+    }
+  }
+
+  if (Match != MAX_UINTN) {
+    mBreadcrumbCount = Match + 1;
+  } else {
+    if (mBreadcrumbCount >= MAX_BREADCRUMBS) {
+      for (Idx = 1; Idx < mBreadcrumbCount; Idx++) {
+        CopyMem (&mBreadcrumbs[Idx - 1], &mBreadcrumbs[Idx], sizeof (GUI_BREADCRUMB));
+      }
+      mBreadcrumbCount--;
+    }
+    mBreadcrumbCount++;
+  }
+
+  Entry = &mBreadcrumbs[mBreadcrumbCount - 1];
+  Entry->HiiHandle = FormData->HiiHandle;
+  Entry->FormId    = FormData->FormId;
+  UnicodeSPrint (Entry->Title, sizeof (Entry->Title), L"%s", (Title != NULL) ? Title : L"UEFI Setup");
+}
+
+STATIC
+VOID
+DrawBreadcrumbTrail (
+  IN INTN                           X,
+  IN INTN                           Y,
+  IN INTN                           MaxWidth,
+  IN EFI_GRAPHICS_OUTPUT_BLT_PIXEL  LastColor
+  )
+{
+  CONST CHAR16  *Sep = L" > ";
+  CONST CHAR16  *Ellipsis = L"...";
+  INTN          SepW;
+  INTN          EllipsisW;
+  INTN          TotalW;
+  UINTN         Start;
+  UINTN         Idx;
+  INTN          CurX;
+  BOOLEAN       ShowPrefix;
+
+  if ((mBreadcrumbCount == 0) || (MaxWidth <= 0)) {
+    return;
+  }
+
+  SepW      = FontMeasureString (Sep, LAYOUT_FONT_SCALE);
+  EllipsisW = FontMeasureString (Ellipsis, LAYOUT_FONT_SCALE);
+  Start     = 0;
+
+  for (;;) {
+    TotalW = (Start > 0) ? (EllipsisW + SepW) : 0;
+    for (Idx = Start; Idx < mBreadcrumbCount; Idx++) {
+      if (Idx > Start) {
+        TotalW += SepW;
+      }
+      TotalW += FontMeasureString (mBreadcrumbs[Idx].Title, LAYOUT_FONT_SCALE);
+    }
+    if ((TotalW <= MaxWidth) || ((Start + 1) >= mBreadcrumbCount)) {
+      break;
+    }
+    Start++;
+  }
+
+  ShowPrefix = (Start > 0);
+  if (ShowPrefix) {
+    INTN  LastW = FontMeasureString (mBreadcrumbs[mBreadcrumbCount - 1].Title, LAYOUT_FONT_SCALE);
+    if ((EllipsisW + SepW + LastW) > MaxWidth) {
+      ShowPrefix = FALSE;
+    }
+  }
+
+  CurX = X;
+  if (ShowPrefix) {
+    FontDrawString (&mCanvas, CurX, Y, Ellipsis, LAYOUT_FONT_SCALE, COLOR_TEXT_DIM);
+    CurX += EllipsisW;
+    FontDrawString (&mCanvas, CurX, Y, Sep, LAYOUT_FONT_SCALE, COLOR_TEXT_DIM);
+    CurX += SepW;
+  }
+
+  for (Idx = Start; Idx < mBreadcrumbCount; Idx++) {
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color;
+    INTN                           SegMaxW;
+    INTN                           SegW;
+
+    if (Idx > Start) {
+      FontDrawString (&mCanvas, CurX, Y, Sep, LAYOUT_FONT_SCALE, COLOR_TEXT_DIM);
+      CurX += SepW;
+    }
+
+    SegMaxW = (X + MaxWidth) - CurX;
+    if (SegMaxW <= 0) {
+      break;
+    }
+    Color = (Idx + 1 == mBreadcrumbCount) ? LastColor : COLOR_TEXT_SECONDARY;
+    SegW  = FontMeasureString (mBreadcrumbs[Idx].Title, LAYOUT_FONT_SCALE);
+    if (Idx + 1 == mBreadcrumbCount) {
+      DrawStringEllipsis (&mCanvas, CurX, Y, mBreadcrumbs[Idx].Title, SegMaxW, LAYOUT_FONT_SCALE, Color);
+    } else {
+      FontDrawString (&mCanvas, CurX, Y, mBreadcrumbs[Idx].Title, LAYOUT_FONT_SCALE, Color);
+    }
+    CurX += (SegW < SegMaxW) ? SegW : SegMaxW;
+  }
+}
 
 STATIC
 EFI_STATUS
@@ -654,11 +800,12 @@ RunChoiceModal (
     return CancelBtn;
   }
 
+  mChrome = GuiChromeRefresh ();
   Sel       = (DefaultBtn < ButtonCount) ? DefaultBtn : 0;
   ModalW    = (ButtonCount == 3) ? 720 : 620;
   ModalH    = 248;
   FitModalToCanvas (&ModalW, &ModalH, &ModalX, &ModalY);
-  BtnW      = (ButtonCount == 3) ? 180 : 210;
+  BtnW      = (ButtonCount == 3) ? 180 : 240;
   BtnH      = 44;
   BtnGap    = 20;
   TotalBtnW = (INTN)(ButtonCount * (UINTN)BtnW) + (INTN)((ButtonCount - 1) * (UINTN)BtnGap);
@@ -703,7 +850,7 @@ RunChoiceModal (
           &mCanvas,
           ModalX + 24,
           ModalY + 20,
-          (Title != NULL) ? Title : L"CONFIRM",
+          (Title != NULL) ? Title : mChrome->ConfirmTitle,
           ModalW - 48,
           1,
           COLOR_ACCENT
@@ -815,6 +962,7 @@ RunOneOfModal (
     return FALSE;
   }
 
+  mChrome = GuiChromeRefresh ();
   OptCount = 0;
   SelOpt   = 0;
   CurVal   = HiiValueToUint64 (Stmt->CurrentValue.Type, &Stmt->CurrentValue.Value);
@@ -878,7 +1026,7 @@ RunOneOfModal (
           &mCanvas,
           ModalX + 24,
           ModalY + 20,
-          (Title != NULL) ? Title : L"Select Option",
+          (Title != NULL) ? Title : mChrome->SelectOptionTitle,
           ModalW - 48,
           1,
           COLOR_ACCENT
@@ -921,7 +1069,7 @@ RunOneOfModal (
 
         CanvasFillRect (&mCanvas, CancelX, CancelY, 116, 40, COLOR_BG_ROW_HOVER);
         CanvasDrawBorder (&mCanvas, CancelX, CancelY, 116, 40, 1, COLOR_BORDER);
-        DrawCenteredClipped (CancelX, CancelY, 116, 40, L"Cancel", COLOR_TEXT_SECONDARY);
+        DrawCenteredClipped (CancelX, CancelY, 116, 40, mChrome->CancelLabel, COLOR_TEXT_SECONDARY);
 
         HintW = CancelX - 12 - (ModalX + 24);
         if (HintW > 40) {
@@ -929,7 +1077,7 @@ RunOneOfModal (
             &mCanvas,
             ModalX + 24,
             CancelY + (40 - FontLineHeight ()) / 2,
-            L"Enter/Click: Apply   Bksp/Esc: Cancel",
+            mChrome->OneOfHint,
             HintW,
             1,
             COLOR_TEXT_DIM
@@ -1105,6 +1253,7 @@ RunNumericModal (
     return FALSE;
   }
 
+  mChrome = GuiChromeRefresh ();
   NumOp   = (EFI_IFR_NUMERIC *)Stmt->OpCode;
   CurVal  = HiiValueToUint64 (Stmt->CurrentValue.Type, &Stmt->CurrentValue.Value);
   MinVal  = 0;
@@ -1186,7 +1335,7 @@ RunNumericModal (
           &mCanvas,
           ModalX + 24,
           ModalY + 20,
-          (Title != NULL) ? Title : L"Edit Number",
+          (Title != NULL) ? Title : mChrome->EditNumberTitle,
           ModalW - 48,
           1,
           COLOR_ACCENT
@@ -1228,11 +1377,11 @@ RunNumericModal (
         DrawStringEllipsis (&mCanvas, SliderX, SliderY + 22, RangeBuf, ModalW - 80, 1, COLOR_TEXT_DIM);
 
         CanvasFillRect (&mCanvas, ApplyX, ActionY, 160, 44, COLOR_ACCENT);
-        DrawCenteredClipped (ApplyX, ActionY, 160, 44, L"Apply", COLOR_TEXT_PRIMARY);
+        DrawCenteredClipped (ApplyX, ActionY, 160, 44, mChrome->ApplyLabel, COLOR_TEXT_PRIMARY);
 
         CanvasFillRect (&mCanvas, CancelX, ActionY, 160, 44, COLOR_BG_ROW_HOVER);
         CanvasDrawBorder (&mCanvas, CancelX, ActionY, 160, 44, 1, COLOR_BORDER);
-        DrawCenteredClipped (CancelX, ActionY, 160, 44, L"Cancel", COLOR_TEXT_SECONDARY);
+        DrawCenteredClipped (CancelX, ActionY, 160, 44, mChrome->CancelLabel, COLOR_TEXT_SECONDARY);
 
         InputGetCursor (&MouseX, &MouseY);
         CanvasDrawCursor (&mCanvas, MouseX, MouseY);
@@ -1370,6 +1519,7 @@ RunOrderedListModal (
     return FALSE;
   }
 
+  mChrome = GuiChromeRefresh ();
   OrderList = (EFI_IFR_ORDERED_LIST *)Stmt->OpCode;
   FirstOpt  = DISPLAY_QUESTION_OPTION_FROM_LINK (GetFirstNode (&Stmt->OptionListHead));
   if ((FirstOpt == NULL) || (FirstOpt->OptionOpCode == NULL)) {
@@ -1462,7 +1612,7 @@ RunOrderedListModal (
           &mCanvas,
           ModalX + 24,
           ModalY + 20,
-          (Title != NULL) ? Title : L"Change Boot Order",
+          (Title != NULL) ? Title : mChrome->ChangeBootOrderTitle,
           ModalW - 48,
           1,
           COLOR_ACCENT
@@ -1480,7 +1630,7 @@ RunOrderedListModal (
             CanvasFillRect (&mCanvas, ModalX + 12, RowY, LAYOUT_ACCENT_BAR_W, LAYOUT_ROW_H - 4, COLOR_ACCENT);
           }
 
-          UnicodeSPrint (LineBuf, sizeof (LineBuf), L"%u. %s", (UINT32)(CurIdx + 1), (OptStr != NULL) ? OptStr : L"Entry");
+          UnicodeSPrint (LineBuf, sizeof (LineBuf), L"%u. %s", (UINT32)(CurIdx + 1), (OptStr != NULL) ? OptStr : mChrome->EntryFallback);
           DrawStringEllipsis (
             &mCanvas,
             ModalX + 28,
@@ -1506,10 +1656,10 @@ RunOrderedListModal (
           );
 
         {
-          CONST CHAR16  *UpLbl    = L"Up (+)";
-          CONST CHAR16  *DownLbl  = L"Down (-)";
-          CONST CHAR16  *ApplyLbl = L"Apply";
-          CONST CHAR16  *CancLbl  = L"Cancel";
+          CONST CHAR16  *UpLbl    = mChrome->OrderedUp;
+          CONST CHAR16  *DownLbl  = mChrome->OrderedDown;
+          CONST CHAR16  *ApplyLbl = mChrome->ApplyLabel;
+          CONST CHAR16  *CancLbl  = mChrome->CancelLabel;
 
           CanvasFillRect (&mCanvas, UpX, BtnY, BtnW, 42, COLOR_BG_ROW_HOVER);
           CanvasDrawBorder (&mCanvas, UpX, BtnY, BtnW, 42, 1, COLOR_BORDER);
@@ -1704,13 +1854,17 @@ ConfirmDiscardAndExit (
   VOID
   )
 {
-  CONST CHAR16  *Btns[2] = { L"Discard & Exit", L"Cancel" };
+  CONST CHAR16  *Btns[2];
+
+  mChrome = GuiChromeRefresh ();
+  Btns[0] = mChrome->DiscardBtn;
+  Btns[1] = mChrome->KeepEditingBtn;
   return RunChoiceModal (
-           L"EXIT WITHOUT SAVING",
-           L"Discard all unsaved changes and exit UEFI Setup?",
+           mChrome->DiscardModalTitle,
+           mChrome->DiscardModalMsg,
            Btns,
            2,
-           0,
+           1,
            1
            ) == 0;
 }
@@ -1721,10 +1875,14 @@ ConfirmSaveAndExit (
   VOID
   )
 {
-  CONST CHAR16  *Btns[2] = { L"Save & Exit", L"Cancel" };
+  CONST CHAR16  *Btns[2];
+
+  mChrome = GuiChromeRefresh ();
+  Btns[0] = mChrome->SaveBtn;
+  Btns[1] = mChrome->CancelLabel;
   return RunChoiceModal (
-           L"SAVE & EXIT",
-           L"Save configuration changes and exit?",
+           mChrome->SaveModalTitle,
+           mChrome->SaveModalMsg,
            Btns,
            2,
            0,
@@ -1870,7 +2028,7 @@ DrawHelpContent (
   }
 
   CanvasFillRect (&mCanvas, ContentX, ContentY, ContentW, ContentH, COLOR_BG_CARD);
-  FontDrawString (&mCanvas, HelpX + 20, HelpY + 18, L"HELP / INFO", LAYOUT_FONT_SCALE, COLOR_ACCENT);
+  FontDrawString (&mCanvas, HelpX + 20, HelpY + 18, mChrome->HelpTitle, LAYOUT_FONT_SCALE, COLOR_ACCENT);
   CanvasFillRect (&mCanvas, HelpX + 20, HelpY + 56, HelpW - 40, 2, COLOR_BORDER);
 
   if (ItemCount > 0) {
@@ -2009,7 +2167,7 @@ GuiRenderForm (
   UINTN                          ScrollOffset;
   UINTN                          MaxVisibleRows;
   CHAR16                         HeaderText[128];
-  CONST CHAR16                   *QLabels[3] = { L"Back (Bksp)", L"Discard (Esc)", L"Save (F10)" };
+  CONST CHAR16                   *QLabels[3];
   EFI_STRING                     FormTitle;
   BOOLEAN                        IsRootForm;
   INTN                           MainX;
@@ -2046,8 +2204,17 @@ GuiRenderForm (
     return Status;
   }
 
+  mChrome = GuiChromeRefresh ();
+  QLabels[0] = mChrome->BackLabel;
+  QLabels[1] = mChrome->DiscardLabel;
+  QLabels[2] = mChrome->SaveLabel;
+
   FormTitle  = (FormData->FormTitle != 0) ? HiiGetString (FormData->HiiHandle, FormData->FormTitle, NULL) : NULL;
   IsRootForm = (FormTitle != NULL) && WideEqualsTrimmedNoCase (FormTitle, L"Front Page");
+  UpdateBreadcrumbTrail (FormData, FormTitle);
+  if (FormData->SettingChangedFlag) {
+    mFormModified = TRUE;
+  }
 
   ItemCount = 0;
   Selected  = 0;
@@ -2188,6 +2355,10 @@ GuiRenderForm (
       INTN  TeleDrawW;
       INTN  TeleX;
       INTN  TitleMaxW;
+      INTN  BadgeW;
+      INTN  BadgeH;
+      INTN  BadgeX;
+      INTN  BadgeY;
 
       if (NeedFullRedraw) {
         CanvasClear (&mCanvas, COLOR_BG_MAIN);
@@ -2217,19 +2388,33 @@ GuiRenderForm (
             TeleDrawW = 1;
           }
         }
-        TeleX       = (INTN)mCanvas.Width - LAYOUT_PADDING - TeleDrawW;
-        TitleMaxW   = HeaderAvail - TeleDrawW - 24;
+        TeleX = (INTN)mCanvas.Width - LAYOUT_PADDING - TeleDrawW;
+
+        BadgeW = 0;
+        BadgeH = 32;
+        BadgeX = 0;
+        BadgeY = (LAYOUT_HEADER_H - BadgeH) / 2 - 1;
+        if (mFormModified) {
+          BadgeW = FontMeasureString (mChrome->UnsavedBadge, LAYOUT_FONT_SCALE) + 24;
+          BadgeX = TeleX - 16 - BadgeW;
+          if (BadgeX < (LAYOUT_PADDING + 120)) {
+            BadgeX = LAYOUT_PADDING + 120;
+          }
+        }
+
+        if (mFormModified) {
+          TitleMaxW = BadgeX - 16 - LAYOUT_PADDING;
+        } else {
+          TitleMaxW = HeaderAvail - TeleDrawW - 24;
+        }
         if (TitleMaxW < 40) {
           TitleMaxW = 40;
         }
 
-        DrawStringEllipsis (
-          &mCanvas,
+        DrawBreadcrumbTrail (
           LAYOUT_PADDING,
           HeaderTextY,
-          (FormTitle != NULL) ? FormTitle : L"UEFI Setup",
           TitleMaxW,
-          LAYOUT_FONT_SCALE,
           COLOR_TEXT_PRIMARY
           );
 
@@ -2243,12 +2428,18 @@ GuiRenderForm (
           COLOR_TEXT_SECONDARY
           );
 
+        if (mFormModified && (BadgeW > 0)) {
+          CanvasFillRect (&mCanvas, BadgeX, BadgeY, BadgeW, BadgeH, COLOR_BG_ROW_HOVER);
+          CanvasDrawBorder (&mCanvas, BadgeX, BadgeY, BadgeW, BadgeH, 1, COLOR_ACCENT);
+          DrawCenteredClipped (BadgeX, BadgeY, BadgeW, BadgeH, mChrome->UnsavedBadge, COLOR_ACCENT);
+        }
+
         // Main Statements Card
         CanvasFillRect (&mCanvas, MainX, MainY, MainW, MainH, COLOR_BG_CARD);
         CanvasDrawBorder (&mCanvas, MainX, MainY, MainW, MainH, LAYOUT_BORDER_W, COLOR_BORDER);
 
         if (ItemCount == 0) {
-          CONST CHAR16  *EmptyMsg = L"No configurable items on this page. Press Backspace or Right-Click to go back.";
+          CONST CHAR16  *EmptyMsg = mChrome->EmptyPageMsg;
           DrawStringEllipsis (
             &mCanvas,
             MainX + 20,
@@ -2304,7 +2495,7 @@ GuiRenderForm (
           &mCanvas,
           LAYOUT_PADDING,
           (INTN)mCanvas.Height - LAYOUT_FOOTER_H + (LAYOUT_FOOTER_H - FontLineHeight ()) / 2 - 2,
-          L"Up/Down: Navigate   Enter/Click: Open/Edit   Bksp/Right-Click: Back   Esc: Discard & Exit   F10: Save & Exit",
+          mChrome->FooterHint,
           (INTN)mCanvas.Width - (LAYOUT_PADDING * 2),
           LAYOUT_FONT_SCALE,
           COLOR_TEXT_SECONDARY
@@ -2490,10 +2681,19 @@ GuiRenderForm (
                   return EFI_SUCCESS;
                 }
               } else if (Idx == 1) {
+                if (!mFormModified && !FormData->SettingChangedFlag) {
+                  if (FormTitle != NULL) {
+                    FreePool (FormTitle);
+                  }
+                  mFormModified = FALSE;
+                  UserInputData->Action = BROWSER_ACTION_EXIT;
+                  return EFI_SUCCESS;
+                }
                 if (ConfirmDiscardAndExit ()) {
                   if (FormTitle != NULL) {
                     FreePool (FormTitle);
                   }
+                  mFormModified = FALSE;
                   UserInputData->Action = BROWSER_ACTION_EXIT;
                   return EFI_SUCCESS;
                 }
@@ -2503,6 +2703,7 @@ GuiRenderForm (
                   if (FormTitle != NULL) {
                     FreePool (FormTitle);
                   }
+                  mFormModified = FALSE;
                   UserInputData->Action = BROWSER_ACTION_SUBMIT | BROWSER_ACTION_EXIT;
                   return EFI_SUCCESS;
                 }
@@ -2564,6 +2765,7 @@ GuiRenderForm (
             if (FormTitle != NULL) {
               FreePool (FormTitle);
             }
+            mFormModified = TRUE;
             UserInputData->SelectedStatement = Stmt;
             CopyMem (&UserInputData->InputValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
             UserInputData->InputValue.Value.b = !Stmt->CurrentValue.Value.b;
@@ -2576,6 +2778,7 @@ GuiRenderForm (
               if (FormTitle != NULL) {
                 FreePool (FormTitle);
               }
+              mFormModified = TRUE;
               UserInputData->SelectedStatement = Stmt;
               CopyMem (&UserInputData->InputValue, &Chosen, sizeof (EFI_HII_VALUE));
               return EFI_SUCCESS;
@@ -2590,6 +2793,7 @@ GuiRenderForm (
               if (FormTitle != NULL) {
                 FreePool (FormTitle);
               }
+              mFormModified = TRUE;
               UserInputData->SelectedStatement = Stmt;
               CopyMem (&UserInputData->InputValue, &Chosen, sizeof (EFI_HII_VALUE));
               return EFI_SUCCESS;
@@ -2604,6 +2808,7 @@ GuiRenderForm (
               if (FormTitle != NULL) {
                 FreePool (FormTitle);
               }
+              mFormModified = TRUE;
               UserInputData->SelectedStatement = Stmt;
               CopyMem (&UserInputData->InputValue, &Chosen, sizeof (EFI_HII_VALUE));
               return EFI_SUCCESS;
@@ -2628,10 +2833,19 @@ GuiRenderForm (
           return EFI_SUCCESS;
         }
       } else if (Event.Type == GuiInputEsc) {
+        if (!mFormModified && !FormData->SettingChangedFlag) {
+          if (FormTitle != NULL) {
+            FreePool (FormTitle);
+          }
+          mFormModified = FALSE;
+          UserInputData->Action = BROWSER_ACTION_EXIT;
+          return EFI_SUCCESS;
+        }
         if (ConfirmDiscardAndExit ()) {
           if (FormTitle != NULL) {
             FreePool (FormTitle);
           }
+          mFormModified = FALSE;
           UserInputData->Action = BROWSER_ACTION_EXIT;
           return EFI_SUCCESS;
         }
@@ -2641,6 +2855,7 @@ GuiRenderForm (
           if (FormTitle != NULL) {
             FreePool (FormTitle);
           }
+          mFormModified = FALSE;
           UserInputData->Action = BROWSER_ACTION_SUBMIT | BROWSER_ACTION_EXIT;
           return EFI_SUCCESS;
         }
@@ -2668,25 +2883,31 @@ GuiConfirmDataChange (
   VOID
   )
 {
-  CONST CHAR16  *Btns[3] = { L"Save", L"Discard", L"Cancel" };
+  CONST CHAR16  *Btns[3];
   UINTN         Choice;
 
   if (EFI_ERROR (EnsureGuiReady ())) {
     return BROWSER_ACTION_SUBMIT;
   }
 
+  mChrome       = GuiChromeRefresh ();
+  Btns[0]       = mChrome->ConfirmSaveChoice;
+  Btns[1]       = mChrome->ConfirmDiscardChoice;
+  Btns[2]       = mChrome->ConfirmCancelChoice;
   Choice = RunChoiceModal (
-             L"UNSAVED CHANGES",
-             L"Configuration has changed. Save changes before leaving this menu?",
+             mChrome->UnsavedChangesTitle,
+             mChrome->UnsavedChangesMsg,
              Btns,
              3,
              0,
              2
              );
   if (Choice == 0) {
+    mFormModified = FALSE;
     return BROWSER_ACTION_SUBMIT;
   }
   if (Choice == 1) {
+    mFormModified = FALSE;
     return BROWSER_ACTION_DISCARD;
   }
 
@@ -2702,10 +2923,10 @@ GuiCreatePopup (
   OUT EFI_HII_POPUP_SELECTION  *UserSelection OPTIONAL
   )
 {
-  EFI_STRING    MsgStr;
-  CONST CHAR16  *OkBtns[1]  = { L"OK" };
-  CONST CHAR16  *YnBtns[2]  = { L"Yes", L"No" };
-  UINTN         Choice;
+  EFI_STRING        MsgStr;
+  CONST CHAR16      *OkBtns[1];
+  CONST CHAR16      *YnBtns[2];
+  UINTN             Choice;
 
   (VOID)PopupStyle;
   if (EFI_ERROR (EnsureGuiReady ())) {
@@ -2715,15 +2936,20 @@ GuiCreatePopup (
     return EFI_SUCCESS;
   }
 
+  mChrome = GuiChromeRefresh ();
+  OkBtns[0] = mChrome->OkLabel;
+  YnBtns[0] = mChrome->YesLabel;
+  YnBtns[1] = mChrome->NoLabel;
+
   MsgStr = ((Message != 0) && (HiiHandle != NULL)) ? HiiGetString (HiiHandle, Message, NULL) : NULL;
 
   if (PopupType == EfiHiiPopupTypeOk) {
-    RunChoiceModal (L"NOTICE", MsgStr, OkBtns, 1, 0, 0);
+    RunChoiceModal (mChrome->NoticeTitle, MsgStr, OkBtns, 1, 0, 0);
     if (UserSelection != NULL) {
       *UserSelection = EfiHiiPopupSelectionOk;
     }
   } else {
-    Choice = RunChoiceModal (L"CONFIRMATION", MsgStr, YnBtns, 2, 0, 1);
+    Choice = RunChoiceModal (mChrome->ConfirmationTitle, MsgStr, YnBtns, 2, 1, 1);
     if (UserSelection != NULL) {
       *UserSelection = (Choice == 0) ? EfiHiiPopupSelectionYes : EfiHiiPopupSelectionNo;
     }
@@ -2734,4 +2960,28 @@ GuiCreatePopup (
   }
 
   return EFI_SUCCESS;
+}
+
+BOOLEAN
+GuiConfirmReset (
+  VOID
+  )
+{
+  CONST CHAR16  *Btns[2];
+
+  if (EFI_ERROR (EnsureGuiReady ())) {
+    return TRUE;
+  }
+
+  mChrome = GuiChromeRefresh ();
+  Btns[0] = mChrome->ResetBtn;
+  Btns[1] = mChrome->ResetCancelBtn;
+  return RunChoiceModal (
+           mChrome->ResetModalTitle,
+           mChrome->ResetModalMsg,
+           Btns,
+           2,
+           1,
+           1
+           ) == 0;
 }

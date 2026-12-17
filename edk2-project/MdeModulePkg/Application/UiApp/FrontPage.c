@@ -1082,35 +1082,57 @@ IsResetRequired (
   according to the user selection.
 
 **/
+#define EDKII_UI_CONFIRM_RESET_PROTOCOL_GUID \
+  { 0x6c1f0d9a, 0x2b47, 0x4e83, { 0x9a, 0x51, 0x7d, 0xc4, 0x2e, 0x88, 0x63, 0xf0 } }
+
+typedef
+BOOLEAN
+(EFIAPI *EDKII_UI_CONFIRM_RESET)(
+  VOID
+  );
+
+typedef struct {
+  EDKII_UI_CONFIRM_RESET  ConfirmReset;
+} EDKII_UI_CONFIRM_RESET_PROTOCOL;
+
+/**
+  Ask the graphical display engine to confirm a cold reset with a clean modal.
+
+  @retval TRUE   User confirmed the reset.
+  @retval FALSE  User cancelled the reset.
+**/
+BOOLEAN
+EFIAPI
+UiConfirmResetNow (
+  VOID
+  )
+{
+  EFI_STATUS                       Status;
+  EFI_GUID                         Guid = EDKII_UI_CONFIRM_RESET_PROTOCOL_GUID;
+  EDKII_UI_CONFIRM_RESET_PROTOCOL  *ConfirmReset;
+
+  ConfirmReset = NULL;
+  Status       = gBS->LocateProtocol (&Guid, NULL, (VOID **)&ConfirmReset);
+  if (!EFI_ERROR (Status) && (ConfirmReset != NULL) && (ConfirmReset->ConfirmReset != NULL)) {
+    return ConfirmReset->ConfirmReset ();
+  }
+
+  return TRUE;
+}
+
 VOID
 EFIAPI
 SetupResetReminder (
   VOID
   )
 {
-  EFI_INPUT_KEY  Key;
-  CHAR16         *StringBuffer1;
-  CHAR16         *StringBuffer2;
-
   //
-  // check any reset required change is applied? if yes, reset system
+  // check any reset required change is applied? if yes, ask for confirmation first
   //
   if (IsResetRequired ()) {
-    StringBuffer1 = AllocateZeroPool (MAX_STRING_LEN * sizeof (CHAR16));
-    ASSERT (StringBuffer1 != NULL);
-    StringBuffer2 = AllocateZeroPool (MAX_STRING_LEN * sizeof (CHAR16));
-    ASSERT (StringBuffer2 != NULL);
-    StrCpyS (StringBuffer1, MAX_STRING_LEN, L"Configuration changed. Reset to apply it Now.");
-    StrCpyS (StringBuffer2, MAX_STRING_LEN, L"Press ENTER to reset");
-    //
-    // Popup a menu to notice user
-    //
-    do {
-      CreatePopUp (EFI_LIGHTGRAY | EFI_BACKGROUND_BLUE, &Key, StringBuffer1, StringBuffer2, NULL);
-    } while (Key.UnicodeChar != CHAR_CARRIAGE_RETURN);
-
-    FreePool (StringBuffer1);
-    FreePool (StringBuffer2);
+    if (!UiConfirmResetNow ()) {
+      return;
+    }
 
     gRT->ResetSystem (EfiResetCold, EFI_SUCCESS, 0, NULL);
   }

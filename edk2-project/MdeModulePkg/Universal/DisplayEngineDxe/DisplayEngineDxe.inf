@@ -20,6 +20,8 @@
   Canvas.c
   Font.h
   Font.c
+  Localization.h
+  Localization.c
   Telemetry.h
   Telemetry.c
   Input.h
