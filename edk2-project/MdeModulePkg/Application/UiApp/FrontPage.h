@@ -151,6 +151,15 @@ FrontPageCallback (
   );
 
 /**
+  Update the menus in the front page.
+
+**/
+VOID
+UpdateFrontPageForm (
+  VOID
+  );
+
+/**
   Initialize HII information for the FrontPage
 
   @retval  EFI_SUCCESS        The operation is successful.

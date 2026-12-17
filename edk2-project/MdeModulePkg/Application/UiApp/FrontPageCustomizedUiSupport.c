@@ -146,6 +146,15 @@ LanguageChangeHandler (
       FreePool (Lang);
       return EFI_DEVICE_ERROR;
     }
+
+    //
+    // Rebuild the dynamic front page contents (language option and the
+    // third-party FormSet goto labels) for the newly selected language.
+    // These strings are cached into the FrontPage string package from the
+    // target FormSet titles at update time, so the form must be regenerated
+    // after PlatformLang changes.
+    //
+    UpdateFrontPageForm ();
   } else {
     ASSERT (FALSE);
   }
