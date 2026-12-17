@@ -36,10 +36,23 @@ jobs:
         run: python3 scripts/imports.py --check
       - name: Patch queue applies
         run: |
+          shopt -s nullglob
           release=$(python3 -c 'import json; print(json.load(open("manifests/pins.json"))["bios_version"])')
-          for p in patches/$release/edk2-platforms/*.patch; do
-            git -C edk2-platforms apply --check --whitespace=nowarn "../$p" || exit 1
-            git -C edk2-platforms apply --whitespace=nowarn "../$p"
+          for sub in edk2 edk2-platforms; do
+            dir="patches/$release/$sub"
+            nums=()
+            for p in "$dir"/*.patch; do
+              nums+=("$(basename "$p" | cut -c1-4)")
+            done
+            dups=$(printf '%s\n' "${nums[@]}" | sort | uniq -d)
+            if [ -n "$dups" ]; then
+              echo "Duplicate patch numbers in $dir: $dups" >&2
+              exit 1
+            fi
+            for p in "$dir"/*.patch; do
+              git -C "$sub" apply --check --whitespace=nowarn "../$p" || exit 1
+              git -C "$sub" apply --whitespace=nowarn "../$p"
+            done
           done
 
   container:
