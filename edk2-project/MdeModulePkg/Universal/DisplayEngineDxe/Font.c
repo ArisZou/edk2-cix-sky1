@@ -177,12 +177,14 @@ FontDrawString (
   }
 }
 
+STATIC
 VOID
-FontDrawStringWrapped (
+FontDrawStringWrappedInternal (
   IN OUT GUI_CANVAS                     *Canvas,
   IN     INTN                           X,
   IN     INTN                           Y,
   IN     INTN                           MaxWidth,
+  IN     INTN                           MaxHeight,
   IN     CONST CHAR16                   *Str,
   IN     INTN                           Scale,
   IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
@@ -195,7 +197,14 @@ FontDrawStringWrapped (
   INTN          WordWidth;
 
   (VOID)Scale;
-  if ((Str == NULL) || (MaxWidth <= 0)) {
+  if ((Canvas == NULL) || (Str == NULL) || (MaxWidth <= 0)) {
+    return;
+  }
+
+  if (MaxHeight < 0) {
+    return;
+  }
+  if ((MaxHeight > 0) && ((MaxHeight < GUI_FONT_LINE_HEIGHT) || (Y < 0))) {
     return;
   }
 
@@ -204,6 +213,10 @@ FontDrawStringWrapped (
   StepY = GUI_FONT_LINE_HEIGHT + 6;
 
   while (*Str != L'\0') {
+    if ((MaxHeight > 0) && ((CurY + GUI_FONT_LINE_HEIGHT) > (Y + MaxHeight))) {
+      return;
+    }
+
     if (*Str == L'\n') {
       CurX  = X;
       CurY += StepY;
@@ -244,8 +257,42 @@ FontDrawStringWrapped (
         CurX  = X;
         CurY += StepY;
       }
+
+      if ((MaxHeight > 0) && ((CurY + GUI_FONT_LINE_HEIGHT) > (Y + MaxHeight))) {
+        return;
+      }
+
       CurX += FontDrawChar (Canvas, CurX, CurY, *Str, Color);
       Str++;
     }
   }
+}
+
+VOID
+FontDrawStringWrapped (
+  IN OUT GUI_CANVAS                     *Canvas,
+  IN     INTN                           X,
+  IN     INTN                           Y,
+  IN     INTN                           MaxWidth,
+  IN     CONST CHAR16                   *Str,
+  IN     INTN                           Scale,
+  IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
+  )
+{
+  FontDrawStringWrappedInternal (Canvas, X, Y, MaxWidth, 0, Str, Scale, Color);
+}
+
+VOID
+FontDrawStringWrappedClipped (
+  IN OUT GUI_CANVAS                     *Canvas,
+  IN     INTN                           X,
+  IN     INTN                           Y,
+  IN     INTN                           MaxWidth,
+  IN     INTN                           MaxHeight,
+  IN     CONST CHAR16                   *Str,
+  IN     INTN                           Scale,
+  IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
+  )
+{
+  FontDrawStringWrappedInternal (Canvas, X, Y, MaxWidth, MaxHeight, Str, Scale, Color);
 }

@@ -29,11 +29,30 @@ done
 python3 "$ROOT/tools/ui/build_theme.py"
 
 # 2. Generate Build/ArmVirtUiTest.{dsc,fdf,FvMain.fdf.inc} without NetworkPkg
+#    (recreated unconditionally so a wiped Build/ directory works cleanly)
 mkdir -p "$ROOT/Build"
+for src in \
+  edk2/ArmVirtPkg/ArmVirtQemuFvMain.fdf.inc \
+  edk2/ArmVirtPkg/ArmVirtQemu.fdf \
+  edk2/ArmVirtPkg/ArmVirtQemu.dsc \
+  edk2/ArmVirtPkg/VarStore.fdf.inc \
+  edk2/ArmVirtPkg/ArmVirtRules.fdf.inc
+do
+  [[ -f "$ROOT/$src" ]] || { echo "Error: missing required source $src" >&2; exit 1; }
+done
 python3 - "$ROOT" <<'PY'
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
+build = root / "Build"
+build.mkdir(parents=True, exist_ok=True)
+
+def write_if_changed(path, text):
+    if path.is_file() and path.read_text() == text:
+        return
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
 
 fvmain = (root / "edk2/ArmVirtPkg/ArmVirtQemuFvMain.fdf.inc").read_text()
 fvmain = fvmain.replace("!include NetworkPkg/Network.fdf.inc", "# skipped Network.fdf.inc")
@@ -44,13 +63,13 @@ fvmain = fvmain.replace(
     "  INF MdeModulePkg/Bus/Usb/UsbMouseAbsolutePointerDxe/UsbMouseAbsolutePointerDxe.inf\n",
 )
 fvmain = fvmain.replace("  INF MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf\n", "")
-(root / "Build/ArmVirtUiTestFvMain.fdf.inc").write_text(fvmain)
+write_if_changed(build / "ArmVirtUiTestFvMain.fdf.inc", fvmain)
 
 fdf = (root / "edk2/ArmVirtPkg/ArmVirtQemu.fdf").read_text()
 fdf = fdf.replace("!include VarStore.fdf.inc", "!include edk2/ArmVirtPkg/VarStore.fdf.inc")
 fdf = fdf.replace("!include ArmVirtQemuFvMain.fdf.inc", "!include Build/ArmVirtUiTestFvMain.fdf.inc")
 fdf = fdf.replace("!include ArmVirtRules.fdf.inc", "!include edk2/ArmVirtPkg/ArmVirtRules.fdf.inc")
-(root / "Build/ArmVirtUiTest.fdf").write_text(fdf)
+write_if_changed(build / "ArmVirtUiTest.fdf", fdf)
 
 dsc = (root / "edk2/ArmVirtPkg/ArmVirtQemu.dsc").read_text()
 dsc = dsc.replace("FLASH_DEFINITION               = ArmVirtPkg/ArmVirtQemu.fdf",
@@ -70,7 +89,7 @@ dsc = dsc.replace(
     "# skipped UefiPxeBcDxe",
 )
 dsc = dsc.replace("  MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf\n", "")
-(root / "Build/ArmVirtUiTest.dsc").write_text(dsc)
+write_if_changed(build / "ArmVirtUiTest.dsc", dsc)
 PY
 
 # 3. Build ArmVirtQemu (AArch64) with edk2-project/DisplayEngineDxe override
@@ -105,8 +124,11 @@ fi
 # Auto-exit UEFI Shell straight into Setup (and seed fake OS boot entries once per fresh VARS)
 ESP="/tmp/opi6-qemu-esp"
 mkdir -p "$ESP/EFI/systemd" "$ESP/EFI/ubuntu" "$ESP/EFI/cachyos" "$ESP/EFI/debian" "$ESP/EFI/Microsoft/Boot" "$ESP/EFI/fedora"
-DUMMY_EFI="$(find "$ROOT/Build/ArmVirtQemu-AARCH64" -name "Shell.efi" 2>/dev/null | head -n 1)"
-if [[ -n "$DUMMY_EFI" ]]; then
+DUMMY_EFI=""
+if [[ -d "$ROOT/Build/ArmVirtQemu-AARCH64" ]]; then
+  DUMMY_EFI="$(find "$ROOT/Build/ArmVirtQemu-AARCH64" -name "Shell.efi" 2>/dev/null | head -n 1 || true)"
+fi
+if [[ -n "$DUMMY_EFI" && -f "$DUMMY_EFI" ]]; then
   cp -f "$DUMMY_EFI" "$ESP/EFI/systemd/systemd-bootaa64.efi"
   cp -f "$DUMMY_EFI" "$ESP/EFI/ubuntu/grubaa64.efi"
   cp -f "$DUMMY_EFI" "$ESP/EFI/cachyos/grubaa64.efi"
@@ -128,6 +150,31 @@ endif
 exit
 NSH
 
+display_available() {
+  if [[ -n "${DISPLAY:-}" ]]; then
+    if [[ "$DISPLAY" =~ ^:([0-9]+)(\.[0-9]+)?$ ]]; then
+      [[ -S "/tmp/.X11-unix/X${BASH_REMATCH[1]}" ]] && return 0
+    else
+      return 0
+    fi
+    return 1
+  fi
+  if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
+    local wl_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    [[ -S "$wl_dir/$WAYLAND_DISPLAY" ]] && return 0
+  fi
+  return 1
+}
+
+if [[ -z "${QEMU_DISPLAY:-}" ]]; then
+  if display_available; then
+    QEMU_DISPLAY="gtk,zoom-to-fit=on"
+  else
+    QEMU_DISPLAY="none"
+    echo ">>> No usable display (${DISPLAY:-unset}); running QEMU headless (-display none) <<<" >&2
+  fi
+fi
+
 QEMU_ARGS=(
   -M virt -cpu cortex-a72 -smp 4 -m 1024
   -drive "if=pflash,format=raw,readonly=on,file=$CODE"
@@ -140,7 +187,7 @@ QEMU_ARGS=(
   -device usb-tablet
   -nic none
   -serial stdio
-  -display gtk,zoom-to-fit=on
+  -display "$QEMU_DISPLAY"
 )
 
 if [[ -z "$REC_MODE" ]]; then

@@ -240,6 +240,158 @@ IsStatementSelectable (
   return TRUE;
 }
 
+#define MODAL_MARGIN  16
+
+STATIC
+VOID
+DrawStringEllipsis (
+  IN OUT GUI_CANVAS                     *Canvas,
+  IN     INTN                           X,
+  IN     INTN                           Y,
+  IN     CONST CHAR16                   *Str,
+  IN     INTN                           MaxWidth,
+  IN     INTN                           Scale,
+  IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
+  )
+{
+  CHAR16  Buf[256];
+  UINTN   Len;
+
+  if ((Canvas == NULL) || (Str == NULL) || (MaxWidth <= 0)) {
+    return;
+  }
+
+  if (FontMeasureString (Str, Scale) <= MaxWidth) {
+    FontDrawString (Canvas, X, Y, Str, Scale, Color);
+    return;
+  }
+
+  UnicodeSPrint (Buf, sizeof (Buf), L"%s", Str);
+  Len = StrLen (Buf);
+  while (Len > 0) {
+    Len--;
+    if ((Len + 3) < ARRAY_SIZE (Buf)) {
+      Buf[Len]     = L'.';
+      Buf[Len + 1] = L'.';
+      Buf[Len + 2] = L'.';
+      Buf[Len + 3] = L'\0';
+      if (FontMeasureString (Buf, Scale) <= MaxWidth) {
+        FontDrawString (Canvas, X, Y, Buf, Scale, Color);
+        return;
+      }
+    }
+    Buf[Len] = L'\0';
+  }
+}
+
+STATIC
+VOID
+DrawCenteredClipped (
+  IN INTN                           X,
+  IN INTN                           Y,
+  IN INTN                           W,
+  IN INTN                           H,
+  IN CONST CHAR16                   *Str,
+  IN EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
+  )
+{
+  INTN  TextW;
+
+  if ((Str == NULL) || (W <= 0) || (H <= 0)) {
+    return;
+  }
+
+  TextW = FontMeasureString (Str, 1);
+  if (TextW <= (W - 12)) {
+    FontDrawString (&mCanvas, X + (W - TextW) / 2, Y + (H - FontLineHeight ()) / 2, Str, 1, Color);
+  } else {
+    DrawStringEllipsis (&mCanvas, X + 6, Y + (H - FontLineHeight ()) / 2, Str, W - 12, 1, Color);
+  }
+}
+
+STATIC
+VOID
+FitModalToCanvas (
+  IN OUT INTN  *Width,
+  IN OUT INTN  *Height,
+  OUT INTN     *X,
+  OUT INTN     *Y
+  )
+{
+  INTN  ScreenW = (INTN)mCanvas.Width;
+  INTN  ScreenH = (INTN)mCanvas.Height;
+  INTN  MaxW    = ScreenW - (MODAL_MARGIN * 2);
+  INTN  MaxH    = ScreenH - (MODAL_MARGIN * 2);
+
+  if (MaxW < 1) {
+    MaxW = ScreenW;
+  }
+  if (MaxH < 1) {
+    MaxH = ScreenH;
+  }
+  if (*Width > MaxW) {
+    *Width = MaxW;
+  }
+  if (*Height > MaxH) {
+    *Height = MaxH;
+  }
+  if (*Width < 1) {
+    *Width = 1;
+  }
+  if (*Height < 1) {
+    *Height = 1;
+  }
+
+  *X = (ScreenW - *Width) / 2;
+  *Y = (ScreenH - *Height) / 2;
+  if (*X < 0) {
+    *X = 0;
+  }
+  if (*Y < 0) {
+    *Y = 0;
+  }
+}
+
+STATIC
+VOID
+DrawScrollbar (
+  IN INTN   X,
+  IN INTN   Y,
+  IN INTN   H,
+  IN INTN   Width,
+  IN UINTN  VisibleRows,
+  IN UINTN  TotalRows,
+  IN UINTN  ScrollOffset
+  )
+{
+  INTN   ThumbH;
+  INTN   ThumbY;
+  UINTN  MaxScroll;
+  UINTN  Offset;
+
+  if ((TotalRows <= VisibleRows) || (VisibleRows == 0) || (H <= 0) || (Width <= 0)) {
+    return;
+  }
+
+  ThumbH = (INTN)(((UINT64)H * VisibleRows) / TotalRows);
+  if (ThumbH < 28) {
+    ThumbH = 28;
+  }
+  if (ThumbH > H) {
+    ThumbH = H;
+  }
+
+  MaxScroll = TotalRows - VisibleRows;
+  Offset    = (ScrollOffset > MaxScroll) ? MaxScroll : ScrollOffset;
+  ThumbY    = Y;
+  if ((MaxScroll > 0) && (H > ThumbH)) {
+    ThumbY = Y + (INTN)(((UINT64)(H - ThumbH) * Offset) / MaxScroll);
+  }
+
+  CanvasFillRect (&mCanvas, X, Y, Width, H, COLOR_SCROLLBAR_TRACK);
+  CanvasFillRect (&mCanvas, X, ThumbY, Width, ThumbH, COLOR_SCROLLBAR_THUMB);
+}
+
 STATIC
 UINT64
 HiiValueToUint64 (
@@ -498,15 +650,26 @@ RunChoiceModal (
     return CancelBtn;
   }
 
+  if (Buttons == NULL) {
+    return CancelBtn;
+  }
+
   Sel       = (DefaultBtn < ButtonCount) ? DefaultBtn : 0;
   ModalW    = (ButtonCount == 3) ? 720 : 620;
   ModalH    = 248;
-  ModalX    = ((INTN)mCanvas.Width - ModalW) / 2;
-  ModalY    = ((INTN)mCanvas.Height - ModalH) / 2;
+  FitModalToCanvas (&ModalW, &ModalH, &ModalX, &ModalY);
   BtnW      = (ButtonCount == 3) ? 180 : 210;
   BtnH      = 44;
   BtnGap    = 20;
   TotalBtnW = (INTN)(ButtonCount * (UINTN)BtnW) + (INTN)((ButtonCount - 1) * (UINTN)BtnGap);
+  if (TotalBtnW > (ModalW - 48)) {
+    BtnGap = (ButtonCount > 1) ? 10 : 0;
+    BtnW   = (ModalW - 48 - (INTN)((ButtonCount - 1) * (UINTN)BtnGap)) / (INTN)ButtonCount;
+    if (BtnW < 32) {
+      BtnW = 32;
+    }
+    TotalBtnW = (INTN)(ButtonCount * (UINTN)BtnW) + (INTN)((ButtonCount - 1) * (UINTN)BtnGap);
+  }
   StartBtnX = ModalX + (ModalW - TotalBtnW) / 2;
   BtnY      = ModalY + ModalH - 68;
 
@@ -521,74 +684,99 @@ RunChoiceModal (
     }
   }
 
+  CanvasRestoreCursor (&mCanvas);
   CanvasFillRectAlpha (&mCanvas, 0, 0, (INTN)mCanvas.Width, (INTN)mCanvas.Height, GUI_RGB (0, 0, 0), 160);
+  CanvasPresent (&mCanvas);
 
-  while (TRUE) {
-    CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
-    CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
+  {
+    BOOLEAN  Redraw = TRUE;
 
-    FontDrawString (&mCanvas, ModalX + 24, ModalY + 20, (Title != NULL) ? Title : L"CONFIRM", 1, COLOR_ACCENT);
-    CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 60, ModalW - 40, 2, COLOR_BORDER);
+    while (TRUE) {
+      if (Redraw) {
+        INTN  MsgMaxH;
 
-    if (Message != NULL) {
-      FontDrawStringWrapped (&mCanvas, ModalX + 24, ModalY + 78, ModalW - 48, Message, 1, COLOR_TEXT_PRIMARY);
-    }
+        CanvasClearCursor (&mCanvas);
+        CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
+        CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
 
-    for (Idx = 0; Idx < ButtonCount; Idx++) {
-      INTN                           BX    = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
-      INTN                           TextW = FontMeasureString (Buttons[Idx], 1);
-      EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Bg    = (Idx == Sel) ? COLOR_ACCENT : COLOR_BG_ROW_HOVER;
-      EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Brd   = (Idx == Sel) ? COLOR_ACCENT : COLOR_BORDER;
+        DrawStringEllipsis (
+          &mCanvas,
+          ModalX + 24,
+          ModalY + 20,
+          (Title != NULL) ? Title : L"CONFIRM",
+          ModalW - 48,
+          1,
+          COLOR_ACCENT
+          );
+        CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 60, ModalW - 40, 2, COLOR_BORDER);
 
-      CanvasFillRect (&mCanvas, BX, BtnY, BtnW, BtnH, Bg);
-      CanvasDrawBorder (&mCanvas, BX, BtnY, BtnW, BtnH, 1, Brd);
-      FontDrawString (
-        &mCanvas,
-        BX + (BtnW - TextW) / 2,
-        BtnY + (BtnH - FontLineHeight ()) / 2,
-        Buttons[Idx],
-        1,
-        COLOR_TEXT_PRIMARY
-        );
-    }
-
-    InputGetCursor (&MouseX, &MouseY);
-    CanvasDrawCursor (&mCanvas, MouseX, MouseY);
-    CanvasPresent (&mCanvas);
-
-    InputWaitEvent (&Event);
-    if ((Event.Type == GuiInputLeft) && (Sel > 0)) {
-      Sel--;
-    } else if ((Event.Type == GuiInputRight) && ((Sel + 1) < ButtonCount)) {
-      Sel++;
-    } else if (Event.Type == GuiInputMouseMove) {
-      for (Idx = 0; Idx < ButtonCount; Idx++) {
-        INTN  BX = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
-        if ((Event.MouseX >= BX) && (Event.MouseX < (BX + BtnW)) &&
-            (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
-        {
-          Sel = Idx;
-          break;
+        if (Message != NULL) {
+          MsgMaxH = (BtnY - 12) - (ModalY + 78);
+          if (MsgMaxH > 0) {
+            FontDrawStringWrappedClipped (&mCanvas, ModalX + 24, ModalY + 78, ModalW - 48, MsgMaxH, Message, 1, COLOR_TEXT_PRIMARY);
+          }
         }
+
+        for (Idx = 0; Idx < ButtonCount; Idx++) {
+          INTN                           BX  = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
+          EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Bg  = (Idx == Sel) ? COLOR_ACCENT : COLOR_BG_ROW_HOVER;
+          EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Brd = (Idx == Sel) ? COLOR_ACCENT : COLOR_BORDER;
+
+          CanvasFillRect (&mCanvas, BX, BtnY, BtnW, BtnH, Bg);
+          CanvasDrawBorder (&mCanvas, BX, BtnY, BtnW, BtnH, 1, Brd);
+          DrawCenteredClipped (BX, BtnY, BtnW, BtnH, Buttons[Idx], COLOR_TEXT_PRIMARY);
+        }
+
+        InputGetCursor (&MouseX, &MouseY);
+        CanvasDrawCursor (&mCanvas, MouseX, MouseY);
+        CanvasPresentRect (&mCanvas, ModalX, ModalY, ModalW, ModalH);
+        CanvasPresentCursor (&mCanvas);
+        Redraw = FALSE;
       }
-    } else if (Event.Type == GuiInputMouseClick) {
-      if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
-          (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)))
-      {
+
+      InputWaitEvent (&Event);
+      if ((Event.Type == GuiInputLeft) && (Sel > 0)) {
+        Sel--;
+        Redraw = TRUE;
+      } else if ((Event.Type == GuiInputRight) && ((Sel + 1) < ButtonCount)) {
+        Sel++;
+        Redraw = TRUE;
+      } else if (Event.Type == GuiInputMouseMove) {
+        UINTN  NewSel = Sel;
+        for (Idx = 0; Idx < ButtonCount; Idx++) {
+          INTN  BX = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
+          if ((Event.MouseX >= BX) && (Event.MouseX < (BX + BtnW)) &&
+              (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
+          {
+            NewSel = Idx;
+            break;
+          }
+        }
+        if (NewSel != Sel) {
+          Sel    = NewSel;
+          Redraw = TRUE;
+        } else {
+          CanvasDrawCursorFast (&mCanvas, Event.MouseX, Event.MouseY);
+        }
+      } else if (Event.Type == GuiInputMouseClick) {
+        if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
+            (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)))
+        {
+          return CancelBtn;
+        }
+        for (Idx = 0; Idx < ButtonCount; Idx++) {
+          INTN  BX = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
+          if ((Event.MouseX >= BX) && (Event.MouseX < (BX + BtnW)) &&
+              (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
+          {
+            return Idx;
+          }
+        }
+      } else if (Event.Type == GuiInputEnter) {
+        return Sel;
+      } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
         return CancelBtn;
       }
-      for (Idx = 0; Idx < ButtonCount; Idx++) {
-        INTN  BX = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
-        if ((Event.MouseX >= BX) && (Event.MouseX < (BX + BtnW)) &&
-            (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
-        {
-          return Idx;
-        }
-      }
-    } else if (Event.Type == GuiInputEnter) {
-      return Sel;
-    } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
-      return CancelBtn;
     }
   }
 }
@@ -623,6 +811,10 @@ RunOneOfModal (
   INTN                     MouseX;
   INTN                     MouseY;
 
+  if ((Stmt == NULL) || (Stmt->OpCode == NULL)) {
+    return FALSE;
+  }
+
   OptCount = 0;
   SelOpt   = 0;
   CurVal   = HiiValueToUint64 (Stmt->CurrentValue.Type, &Stmt->CurrentValue.Value);
@@ -646,9 +838,18 @@ RunOneOfModal (
 
   MaxRows = (OptCount > 10) ? 10 : OptCount;
   ModalW  = LAYOUT_MODAL_W;
-  ModalH  = 86 + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H) + 72;
-  ModalX  = ((INTN)mCanvas.Width - ModalW) / 2;
-  ModalY  = ((INTN)mCanvas.Height - ModalH) / 2;
+  {
+    INTN  FixedH    = 86 + 72;
+    INTN  AvailRows = ((INTN)mCanvas.Height - (MODAL_MARGIN * 2) - FixedH) / LAYOUT_ROW_H;
+    if (AvailRows < 1) {
+      AvailRows = 1;
+    }
+    if (MaxRows > (UINTN)AvailRows) {
+      MaxRows = (UINTN)AvailRows;
+    }
+    ModalH = FixedH + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H);
+  }
+  FitModalToCanvas (&ModalW, &ModalH, &ModalX, &ModalY);
   ListY   = ModalY + 78;
   CancelX = ModalX + ModalW - 140;
   CancelY = ModalY + ModalH - 56;
@@ -657,140 +858,213 @@ RunOneOfModal (
   GetStatementHeader (Stmt, &PromptId, &HelpId, &TextTwoId);
   Title = HiiGetString (FormData->HiiHandle, PromptId, NULL);
 
+  CanvasRestoreCursor (&mCanvas);
   CanvasFillRectAlpha (&mCanvas, 0, 0, (INTN)mCanvas.Width, (INTN)mCanvas.Height, GUI_RGB (0, 0, 0), 160);
+  CanvasPresent (&mCanvas);
 
-  while (TRUE) {
-    UINTN  Idx;
-    CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
-    CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
+  {
+    BOOLEAN  Redraw = TRUE;
 
-    FontDrawString (&mCanvas, ModalX + 24, ModalY + 20, (Title != NULL) ? Title : L"Select Option", 1, COLOR_ACCENT);
-    CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 64, ModalW - 40, 2, COLOR_BORDER);
+    while (TRUE) {
+      if (Redraw) {
+        UINTN  Idx;
+        INTN   HintW;
 
-    for (Idx = 0; (Idx < MaxRows) && ((Scroll + Idx) < OptCount); Idx++) {
-      UINTN       CurIdx = Scroll + Idx;
-      INTN        RowY   = ListY + (INTN)Idx * LAYOUT_ROW_H;
-      EFI_STRING  OptStr = HiiGetString (FormData->HiiHandle, Options[CurIdx]->OptionOpCode->Option, NULL);
+        CanvasClearCursor (&mCanvas);
+        CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
+        CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
 
-      if (CurIdx == SelOpt) {
-        CanvasFillRect (&mCanvas, ModalX + 12, RowY, ModalW - 24, LAYOUT_ROW_H - 4, COLOR_BG_ROW_HOVER);
-        CanvasFillRect (&mCanvas, ModalX + 12, RowY, LAYOUT_ACCENT_BAR_W, LAYOUT_ROW_H - 4, COLOR_ACCENT);
-      }
-
-      if (OptStr != NULL) {
-        FontDrawString (
+        DrawStringEllipsis (
           &mCanvas,
-          ModalX + 32,
-          RowY + (LAYOUT_ROW_H - 4 - FontLineHeight ()) / 2,
-          OptStr,
+          ModalX + 24,
+          ModalY + 20,
+          (Title != NULL) ? Title : L"Select Option",
+          ModalW - 48,
           1,
-          (CurIdx == SelOpt) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_SECONDARY
+          COLOR_ACCENT
           );
-        FreePool (OptStr);
-      }
-    }
+        CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 64, ModalW - 40, 2, COLOR_BORDER);
 
-    if (OptCount > MaxRows) {
-      INTN  TrackX = ModalX + ModalW - 14;
-      INTN  TrackY = ListY;
-      INTN  TrackH = (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H);
-      INTN  ThumbH = (INTN)(((UINTN)TrackH * MaxRows) / OptCount);
-      INTN  ThumbY;
-      if (ThumbH < 24) {
-        ThumbH = 24;
-      }
-      ThumbY = TrackY + (INTN)(((UINTN)(TrackH - ThumbH) * Scroll) / (OptCount - MaxRows));
-      CanvasFillRect (&mCanvas, TrackX, TrackY, 5, TrackH, COLOR_BG_HEADER);
-      CanvasFillRect (&mCanvas, TrackX, ThumbY, 5, ThumbH, COLOR_ACCENT);
-    }
+        for (Idx = 0; (Idx < MaxRows) && ((Scroll + Idx) < OptCount); Idx++) {
+          UINTN       CurIdx = Scroll + Idx;
+          INTN        RowY   = ListY + (INTN)Idx * LAYOUT_ROW_H;
+          EFI_STRING  OptStr = HiiGetString (FormData->HiiHandle, Options[CurIdx]->OptionOpCode->Option, NULL);
 
-    CanvasFillRect (&mCanvas, CancelX, CancelY, 116, 40, COLOR_BG_ROW_HOVER);
-    CanvasDrawBorder (&mCanvas, CancelX, CancelY, 116, 40, 1, COLOR_BORDER);
-    FontDrawString (&mCanvas, CancelX + 24, CancelY + (40 - FontLineHeight ()) / 2, L"Cancel", 1, COLOR_TEXT_SECONDARY);
+          if (CurIdx == SelOpt) {
+            CanvasFillRect (&mCanvas, ModalX + 12, RowY, ModalW - 24, LAYOUT_ROW_H - 4, COLOR_BG_ROW_HOVER);
+            CanvasFillRect (&mCanvas, ModalX + 12, RowY, LAYOUT_ACCENT_BAR_W, LAYOUT_ROW_H - 4, COLOR_ACCENT);
+          }
 
-    FontDrawString (
-      &mCanvas,
-      ModalX + 24,
-      CancelY + (40 - FontLineHeight ()) / 2,
-      L"Enter/Click: Apply   Bksp/Esc: Cancel",
-      1,
-      COLOR_TEXT_DIM
-      );
-
-    InputGetCursor (&MouseX, &MouseY);
-    CanvasDrawCursor (&mCanvas, MouseX, MouseY);
-    CanvasPresent (&mCanvas);
-
-    InputWaitEvent (&Event);
-    if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelOpt > 0)) {
-      SelOpt--;
-      if (SelOpt < Scroll) {
-        Scroll = SelOpt;
-      }
-    } else if (((Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) && ((SelOpt + 1) < OptCount)) {
-      SelOpt++;
-      if (SelOpt >= (Scroll + MaxRows)) {
-        Scroll = SelOpt - MaxRows + 1;
-      }
-    } else if (Event.Type == GuiInputPageUp) {
-      SelOpt = (SelOpt >= MaxRows) ? (SelOpt - MaxRows) : 0;
-      if (SelOpt < Scroll) {
-        Scroll = SelOpt;
-      }
-    } else if (Event.Type == GuiInputPageDown) {
-      SelOpt = ((SelOpt + MaxRows) < OptCount) ? (SelOpt + MaxRows) : (OptCount - 1);
-      if (SelOpt >= (Scroll + MaxRows)) {
-        Scroll = SelOpt - MaxRows + 1;
-      }
-    } else if (Event.Type == GuiInputMouseMove) {
-      if ((Event.MouseX >= ModalX) && (Event.MouseX < (ModalX + ModalW)) &&
-          (Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H))))
-      {
-        UINTN  Hover = (UINTN)((Event.MouseY - ListY) / LAYOUT_ROW_H);
-        if ((Scroll + Hover) < OptCount) {
-          SelOpt = Scroll + Hover;
+          if (OptStr != NULL) {
+            DrawStringEllipsis (
+              &mCanvas,
+              ModalX + 32,
+              RowY + (LAYOUT_ROW_H - 4 - FontLineHeight ()) / 2,
+              OptStr,
+              ModalW - 56,
+              1,
+              (CurIdx == SelOpt) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_SECONDARY
+              );
+            FreePool (OptStr);
+          }
         }
+
+        DrawScrollbar (
+          ModalX + ModalW - 12,
+          ListY,
+          (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H),
+          6,
+          MaxRows,
+          OptCount,
+          Scroll
+          );
+
+        CanvasFillRect (&mCanvas, CancelX, CancelY, 116, 40, COLOR_BG_ROW_HOVER);
+        CanvasDrawBorder (&mCanvas, CancelX, CancelY, 116, 40, 1, COLOR_BORDER);
+        DrawCenteredClipped (CancelX, CancelY, 116, 40, L"Cancel", COLOR_TEXT_SECONDARY);
+
+        HintW = CancelX - 12 - (ModalX + 24);
+        if (HintW > 40) {
+          DrawStringEllipsis (
+            &mCanvas,
+            ModalX + 24,
+            CancelY + (40 - FontLineHeight ()) / 2,
+            L"Enter/Click: Apply   Bksp/Esc: Cancel",
+            HintW,
+            1,
+            COLOR_TEXT_DIM
+            );
+        }
+
+        InputGetCursor (&MouseX, &MouseY);
+        CanvasDrawCursor (&mCanvas, MouseX, MouseY);
+        CanvasPresentRect (&mCanvas, ModalX, ModalY, ModalW, ModalH);
+        CanvasPresentCursor (&mCanvas);
+        Redraw = FALSE;
       }
-    } else if (Event.Type == GuiInputMouseClick) {
-      if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
-          (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)) ||
-          ((Event.MouseX >= CancelX) && (Event.MouseX < (CancelX + 116)) &&
-           (Event.MouseY >= CancelY) && (Event.MouseY < (CancelY + 40))))
-      {
+
+      InputWaitEvent (&Event);
+      if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelOpt > 0)) {
+        SelOpt--;
+        if (SelOpt < Scroll) {
+          Scroll = SelOpt;
+        }
+        Redraw = TRUE;
+      } else if (((Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) && ((SelOpt + 1) < OptCount)) {
+        SelOpt++;
+        if (SelOpt >= (Scroll + MaxRows)) {
+          Scroll = SelOpt - MaxRows + 1;
+        }
+        Redraw = TRUE;
+      } else if (Event.Type == GuiInputPageUp) {
+        UINTN  NewSel = (SelOpt >= MaxRows) ? (SelOpt - MaxRows) : 0;
+        if (NewSel != SelOpt) {
+          SelOpt = NewSel;
+          if (SelOpt < Scroll) {
+            Scroll = SelOpt;
+          }
+          Redraw = TRUE;
+        }
+      } else if (Event.Type == GuiInputPageDown) {
+        UINTN  NewSel = ((SelOpt + MaxRows) < OptCount) ? (SelOpt + MaxRows) : (OptCount - 1);
+        if (NewSel != SelOpt) {
+          SelOpt = NewSel;
+          if (SelOpt >= (Scroll + MaxRows)) {
+            Scroll = SelOpt - MaxRows + 1;
+          }
+          Redraw = TRUE;
+        }
+      } else if (Event.Type == GuiInputMouseMove) {
+        UINTN  NewSel = SelOpt;
+        if ((Event.MouseX >= ModalX) && (Event.MouseX < (ModalX + ModalW)) &&
+            (Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H))))
+        {
+          UINTN  Hover = (UINTN)((Event.MouseY - ListY) / LAYOUT_ROW_H);
+          if ((Scroll + Hover) < OptCount) {
+            NewSel = Scroll + Hover;
+          }
+        }
+        if (NewSel != SelOpt) {
+          SelOpt = NewSel;
+          Redraw = TRUE;
+        } else {
+          CanvasDrawCursorFast (&mCanvas, Event.MouseX, Event.MouseY);
+        }
+      } else if (Event.Type == GuiInputMouseClick) {
+        if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
+            (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)) ||
+            ((Event.MouseX >= CancelX) && (Event.MouseX < (CancelX + 116)) &&
+             (Event.MouseY >= CancelY) && (Event.MouseY < (CancelY + 40))))
+        {
+          if (Title != NULL) {
+            FreePool (Title);
+          }
+          return FALSE;
+        }
+
+        if ((Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H)))) {
+          UINTN  Clicked = (UINTN)((Event.MouseY - ListY) / LAYOUT_ROW_H);
+          if ((Scroll + Clicked) < OptCount) {
+            SelOpt = Scroll + Clicked;
+            CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
+            NewValue->Type = Options[SelOpt]->OptionOpCode->Type;
+            CopyMem (&NewValue->Value, &Options[SelOpt]->OptionOpCode->Value, sizeof (EFI_IFR_TYPE_VALUE));
+            if (Title != NULL) {
+              FreePool (Title);
+            }
+            return TRUE;
+          }
+        }
+      } else if (Event.Type == GuiInputEnter) {
+        CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
+        NewValue->Type = Options[SelOpt]->OptionOpCode->Type;
+        CopyMem (&NewValue->Value, &Options[SelOpt]->OptionOpCode->Value, sizeof (EFI_IFR_TYPE_VALUE));
+        if (Title != NULL) {
+          FreePool (Title);
+        }
+        return TRUE;
+      } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
         if (Title != NULL) {
           FreePool (Title);
         }
         return FALSE;
       }
-
-      if ((Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H)))) {
-        UINTN  Clicked = (UINTN)((Event.MouseY - ListY) / LAYOUT_ROW_H);
-        if ((Scroll + Clicked) < OptCount) {
-          SelOpt = Scroll + Clicked;
-          CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
-          NewValue->Type = Options[SelOpt]->OptionOpCode->Type;
-          CopyMem (&NewValue->Value, &Options[SelOpt]->OptionOpCode->Value, sizeof (EFI_IFR_TYPE_VALUE));
-          if (Title != NULL) {
-            FreePool (Title);
-          }
-          return TRUE;
-        }
-      }
-    } else if (Event.Type == GuiInputEnter) {
-      CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
-      NewValue->Type = Options[SelOpt]->OptionOpCode->Type;
-      CopyMem (&NewValue->Value, &Options[SelOpt]->OptionOpCode->Value, sizeof (EFI_IFR_TYPE_VALUE));
-      if (Title != NULL) {
-        FreePool (Title);
-      }
-      return TRUE;
-    } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
-      if (Title != NULL) {
-        FreePool (Title);
-      }
-      return FALSE;
     }
   }
+}
+
+STATIC
+UINT64
+StepNumericDown (
+  IN UINT64  Cur,
+  IN UINT64  Min,
+  IN UINT64  Step
+  )
+{
+  if (Step == 0) {
+    Step = 1;
+  }
+  if ((Cur <= Min) || ((Cur - Min) <= Step)) {
+    return Min;
+  }
+  return Cur - Step;
+}
+
+STATIC
+UINT64
+StepNumericUp (
+  IN UINT64  Cur,
+  IN UINT64  Max,
+  IN UINT64  Step
+  )
+{
+  if (Step == 0) {
+    Step = 1;
+  }
+  if ((Cur >= Max) || ((Max - Cur) <= Step)) {
+    return Max;
+  }
+  return Cur + Step;
 }
 
 STATIC
@@ -827,6 +1101,10 @@ RunNumericModal (
   INTN             MouseY;
   CHAR16           ValBuf[64];
 
+  if ((Stmt == NULL) || (Stmt->OpCode == NULL)) {
+    return FALSE;
+  }
+
   NumOp   = (EFI_IFR_NUMERIC *)Stmt->OpCode;
   CurVal  = HiiValueToUint64 (Stmt->CurrentValue.Type, &Stmt->CurrentValue.Value);
   MinVal  = 0;
@@ -860,183 +1138,193 @@ RunNumericModal (
 
   ModalW  = 580;
   ModalH  = 316;
-  ModalX  = ((INTN)mCanvas.Width - ModalW) / 2;
-  ModalY  = ((INTN)mCanvas.Height - ModalH) / 2;
+  FitModalToCanvas (&ModalW, &ModalH, &ModalX, &ModalY);
   BtnW    = 72;
   BtnH    = 48;
   BtnY    = ModalY + 86;
   MinusX  = ModalX + 40;
   PlusX   = ModalX + ModalW - 40 - BtnW;
-  ApplyX  = ModalX + ModalW / 2 - 170;
-  CancelX = ModalX + ModalW / 2 + 10;
-  ActionY = ModalY + 240;
+  {
+    INTN  ActionW = 2 * 160 + 20;
+    INTN  ActionX = ModalX + (ModalW - ActionW) / 2;
+    ApplyX  = ActionX;
+    CancelX = ActionX + 160 + 20;
+  }
+  ActionY = ModalY + ModalH - 76;
 
   GetStatementHeader (Stmt, &PromptId, &HelpId, &TextTwoId);
   Title = HiiGetString (FormData->HiiHandle, PromptId, NULL);
 
+  CanvasRestoreCursor (&mCanvas);
   CanvasFillRectAlpha (&mCanvas, 0, 0, (INTN)mCanvas.Width, (INTN)mCanvas.Height, GUI_RGB (0, 0, 0), 160);
+  CanvasPresent (&mCanvas);
 
-  while (TRUE) {
-    INTN    ValW;
-    INTN    SliderX = ModalX + 40;
-    INTN    SliderY = ModalY + 166;
-    INTN    SliderW = ModalW - 80;
-    INTN    SliderH = 12;
-    INTN    FillW   = 0;
-    CHAR16  RangeBuf[64];
+  {
+    BOOLEAN  Redraw = TRUE;
+    INTN     SliderX = ModalX + 40;
+    INTN     SliderY = ModalY + 166;
+    INTN     SliderW = ModalW - 80;
+    INTN     SliderH = 12;
 
-    if ((MaxVal > MinVal) && (CurVal >= MinVal)) {
-      UINT64  Span = MaxVal - MinVal;
-      UINT64  Off  = (CurVal > MaxVal) ? Span : (CurVal - MinVal);
-      FillW = (INTN)((Off * (UINT64)SliderW) / Span);
-    }
+    while (TRUE) {
+      if (Redraw) {
+        INTN    ValW;
+        INTN    FillW = 0;
+        CHAR16  RangeBuf[64];
 
-    CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
-    CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
-
-    FontDrawString (&mCanvas, ModalX + 24, ModalY + 20, (Title != NULL) ? Title : L"Edit Number", 1, COLOR_ACCENT);
-    CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 62, ModalW - 40, 2, COLOR_BORDER);
-
-    CanvasFillRect (&mCanvas, MinusX, BtnY, BtnW, BtnH, COLOR_BG_ROW_HOVER);
-    CanvasDrawBorder (&mCanvas, MinusX, BtnY, BtnW, BtnH, 1, COLOR_BORDER);
-    FontDrawString (&mCanvas, MinusX + 30, BtnY + 8, L"-", 1, COLOR_TEXT_PRIMARY);
-
-    CanvasFillRect (&mCanvas, PlusX, BtnY, BtnW, BtnH, COLOR_BG_ROW_HOVER);
-    CanvasDrawBorder (&mCanvas, PlusX, BtnY, BtnW, BtnH, 1, COLOR_BORDER);
-    FontDrawString (&mCanvas, PlusX + 28, BtnY + 8, L"+", 1, COLOR_TEXT_PRIMARY);
-
-    if ((NumOp->Flags & EFI_IFR_DISPLAY) == EFI_IFR_DISPLAY_UINT_HEX) {
-      UnicodeSPrint (ValBuf, sizeof (ValBuf), L"0x%lx", CurVal);
-      UnicodeSPrint (RangeBuf, sizeof (RangeBuf), L"Min: 0x%lx   Max: 0x%lx", MinVal, MaxVal);
-    } else {
-      UnicodeSPrint (ValBuf, sizeof (ValBuf), L"%lu", CurVal);
-      UnicodeSPrint (RangeBuf, sizeof (RangeBuf), L"Min: %lu   Max: %lu", MinVal, MaxVal);
-    }
-
-    ValW = FontMeasureString (ValBuf, 1);
-    FontDrawString (&mCanvas, ModalX + (ModalW - ValW) / 2, BtnY + 8, ValBuf, 1, COLOR_TEXT_PRIMARY);
-
-    CanvasFillRect (&mCanvas, SliderX, SliderY, SliderW, SliderH, COLOR_BG_ROW_HOVER);
-    if (FillW > 0) {
-      CanvasFillRect (&mCanvas, SliderX, SliderY, FillW, SliderH, COLOR_ACCENT);
-    }
-    CanvasDrawBorder (&mCanvas, SliderX, SliderY, SliderW, SliderH, 1, COLOR_BORDER);
-    CanvasFillRect (&mCanvas, SliderX + FillW - 6, SliderY - 6, 12, SliderH + 12, COLOR_TEXT_PRIMARY);
-    FontDrawString (&mCanvas, SliderX, SliderY + 22, RangeBuf, 1, COLOR_TEXT_DIM);
-
-    CanvasFillRect (&mCanvas, ApplyX, ActionY, 160, 44, COLOR_ACCENT);
-    FontDrawString (&mCanvas, ApplyX + 46, ActionY + 8, L"Apply", 1, COLOR_TEXT_PRIMARY);
-
-    CanvasFillRect (&mCanvas, CancelX, ActionY, 160, 44, COLOR_BG_ROW_HOVER);
-    CanvasDrawBorder (&mCanvas, CancelX, ActionY, 160, 44, 1, COLOR_BORDER);
-    FontDrawString (&mCanvas, CancelX + 42, ActionY + 8, L"Cancel", 1, COLOR_TEXT_SECONDARY);
-
-    InputGetCursor (&MouseX, &MouseY);
-    CanvasDrawCursor (&mCanvas, MouseX, MouseY);
-    CanvasPresent (&mCanvas);
-
-    InputWaitEvent (&Event);
-    if ((Event.Type == GuiInputLeft) || (Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) {
-      CurVal = (CurVal >= (MinVal + StepVal)) ? (CurVal - StepVal) : MinVal;
-    } else if ((Event.Type == GuiInputRight) || (Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) {
-      CurVal = ((CurVal + StepVal) <= MaxVal) ? (CurVal + StepVal) : MaxVal;
-    } else if (Event.Type == GuiInputMouseClick) {
-      if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
-          (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)) ||
-          ((Event.MouseX >= CancelX) && (Event.MouseX < (CancelX + 160)) &&
-           (Event.MouseY >= ActionY) && (Event.MouseY < (ActionY + 44))))
-      {
-        if (Title != NULL) {
-          FreePool (Title);
+        CanvasClearCursor (&mCanvas);
+        if ((MaxVal > MinVal) && (CurVal >= MinVal)) {
+          UINT64  Span = MaxVal - MinVal;
+          UINT64  Off  = (CurVal > MaxVal) ? Span : (CurVal - MinVal);
+          FillW = (INTN)(((Off / Span) * (UINT64)SliderW) + (((Off % Span) * (UINT64)SliderW) / Span));
         }
-        return FALSE;
-      } else if ((Event.MouseX >= MinusX) && (Event.MouseX < (MinusX + BtnW)) &&
-                 (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
-      {
-        CurVal = (CurVal >= (MinVal + StepVal)) ? (CurVal - StepVal) : MinVal;
-      } else if ((Event.MouseX >= PlusX) && (Event.MouseX < (PlusX + BtnW)) &&
-                 (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
-      {
-        CurVal = ((CurVal + StepVal) <= MaxVal) ? (CurVal + StepVal) : MaxVal;
-      } else if ((MaxVal > MinVal) &&
-                 (Event.MouseX >= SliderX) && (Event.MouseX <= (SliderX + SliderW)) &&
-                 (Event.MouseY >= (SliderY - 12)) && (Event.MouseY <= (SliderY + SliderH + 12)))
-      {
-        UINT64  Span   = MaxVal - MinVal;
-        UINT64  RelX   = (UINT64)(Event.MouseX - SliderX);
-        UINT64  Target = MinVal + ((RelX * Span) / (UINT64)SliderW);
-        if (StepVal > 1) {
-          Target = MinVal + (((Target - MinVal) / StepVal) * StepVal);
+
+        CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
+        CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
+
+        DrawStringEllipsis (
+          &mCanvas,
+          ModalX + 24,
+          ModalY + 20,
+          (Title != NULL) ? Title : L"Edit Number",
+          ModalW - 48,
+          1,
+          COLOR_ACCENT
+          );
+        CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 62, ModalW - 40, 2, COLOR_BORDER);
+
+        CanvasFillRect (&mCanvas, MinusX, BtnY, BtnW, BtnH, COLOR_BG_ROW_HOVER);
+        CanvasDrawBorder (&mCanvas, MinusX, BtnY, BtnW, BtnH, 1, COLOR_BORDER);
+        DrawCenteredClipped (MinusX, BtnY, BtnW, BtnH, L"-", COLOR_TEXT_PRIMARY);
+
+        CanvasFillRect (&mCanvas, PlusX, BtnY, BtnW, BtnH, COLOR_BG_ROW_HOVER);
+        CanvasDrawBorder (&mCanvas, PlusX, BtnY, BtnW, BtnH, 1, COLOR_BORDER);
+        DrawCenteredClipped (PlusX, BtnY, BtnW, BtnH, L"+", COLOR_TEXT_PRIMARY);
+
+        if ((NumOp->Flags & EFI_IFR_DISPLAY) == EFI_IFR_DISPLAY_UINT_HEX) {
+          UnicodeSPrint (ValBuf, sizeof (ValBuf), L"0x%lx", CurVal);
+          UnicodeSPrint (RangeBuf, sizeof (RangeBuf), L"Min: 0x%lx   Max: 0x%lx", MinVal, MaxVal);
+        } else {
+          UnicodeSPrint (ValBuf, sizeof (ValBuf), L"%lu", CurVal);
+          UnicodeSPrint (RangeBuf, sizeof (RangeBuf), L"Min: %lu   Max: %lu", MinVal, MaxVal);
         }
-        CurVal = (Target > MaxVal) ? MaxVal : Target;
-      } else if ((Event.MouseX >= ApplyX) && (Event.MouseX < (ApplyX + 160)) &&
-                 (Event.MouseY >= ActionY) && (Event.MouseY < (ActionY + 44)))
-      {
+
+        ValW = FontMeasureString (ValBuf, 1);
+        if (ValW > (ModalW - 2 * (BtnW + 56))) {
+          ValW = ModalW - 2 * (BtnW + 56);
+        }
+        if (ValW > 0) {
+          DrawStringEllipsis (&mCanvas, ModalX + (ModalW - ValW) / 2, BtnY + 8, ValBuf, ValW, 1, COLOR_TEXT_PRIMARY);
+        }
+
+        CanvasFillRect (&mCanvas, SliderX, SliderY, SliderW, SliderH, COLOR_BG_ROW_HOVER);
+        if (FillW > 0) {
+          CanvasFillRect (&mCanvas, SliderX, SliderY, FillW, SliderH, COLOR_ACCENT);
+        }
+        if (SliderW > 0) {
+          CanvasDrawBorder (&mCanvas, SliderX, SliderY, SliderW, SliderH, 1, COLOR_BORDER);
+          CanvasFillRect (&mCanvas, SliderX + FillW - 6, SliderY - 6, 12, SliderH + 12, COLOR_TEXT_PRIMARY);
+        }
+        DrawStringEllipsis (&mCanvas, SliderX, SliderY + 22, RangeBuf, ModalW - 80, 1, COLOR_TEXT_DIM);
+
+        CanvasFillRect (&mCanvas, ApplyX, ActionY, 160, 44, COLOR_ACCENT);
+        DrawCenteredClipped (ApplyX, ActionY, 160, 44, L"Apply", COLOR_TEXT_PRIMARY);
+
+        CanvasFillRect (&mCanvas, CancelX, ActionY, 160, 44, COLOR_BG_ROW_HOVER);
+        CanvasDrawBorder (&mCanvas, CancelX, ActionY, 160, 44, 1, COLOR_BORDER);
+        DrawCenteredClipped (CancelX, ActionY, 160, 44, L"Cancel", COLOR_TEXT_SECONDARY);
+
+        InputGetCursor (&MouseX, &MouseY);
+        CanvasDrawCursor (&mCanvas, MouseX, MouseY);
+        CanvasPresentRect (&mCanvas, ModalX, ModalY, ModalW, ModalH);
+        CanvasPresentCursor (&mCanvas);
+        Redraw = FALSE;
+      }
+
+      InputWaitEvent (&Event);
+      if ((Event.Type == GuiInputLeft) || (Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) {
+        UINT64  NewVal = StepNumericDown (CurVal, MinVal, StepVal);
+        if (NewVal != CurVal) {
+          CurVal = NewVal;
+          Redraw = TRUE;
+        }
+      } else if ((Event.Type == GuiInputRight) || (Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) {
+        UINT64  NewVal = StepNumericUp (CurVal, MaxVal, StepVal);
+        if (NewVal != CurVal) {
+          CurVal = NewVal;
+          Redraw = TRUE;
+        }
+      } else if (Event.Type == GuiInputMouseMove) {
+        CanvasDrawCursorFast (&mCanvas, Event.MouseX, Event.MouseY);
+      } else if (Event.Type == GuiInputMouseClick) {
+        if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
+            (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)) ||
+            ((Event.MouseX >= CancelX) && (Event.MouseX < (CancelX + 160)) &&
+             (Event.MouseY >= ActionY) && (Event.MouseY < (ActionY + 44))))
+        {
+          if (Title != NULL) {
+            FreePool (Title);
+          }
+          return FALSE;
+        } else if ((Event.MouseX >= MinusX) && (Event.MouseX < (MinusX + BtnW)) &&
+                   (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
+        {
+          UINT64  NewVal = StepNumericDown (CurVal, MinVal, StepVal);
+          if (NewVal != CurVal) {
+            CurVal = NewVal;
+            Redraw = TRUE;
+          }
+        } else if ((Event.MouseX >= PlusX) && (Event.MouseX < (PlusX + BtnW)) &&
+                   (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
+        {
+          UINT64  NewVal = StepNumericUp (CurVal, MaxVal, StepVal);
+          if (NewVal != CurVal) {
+            CurVal = NewVal;
+            Redraw = TRUE;
+          }
+        } else if ((MaxVal > MinVal) && (SliderW > 0) &&
+                   (Event.MouseX >= SliderX) && (Event.MouseX <= (SliderX + SliderW)) &&
+                   (Event.MouseY >= (SliderY - 12)) && (Event.MouseY <= (SliderY + SliderH + 12)))
+        {
+          UINT64  Span   = MaxVal - MinVal;
+          UINT64  RelX   = (UINT64)(Event.MouseX - SliderX);
+          UINT64  Target = MinVal + ((RelX * (Span / (UINT64)SliderW)) +
+                                     ((RelX * (Span % (UINT64)SliderW)) / (UINT64)SliderW));
+          if (StepVal > 1) {
+            Target = MinVal + (((Target - MinVal) / StepVal) * StepVal);
+          }
+          Target = (Target > MaxVal) ? MaxVal : Target;
+          if (Target != CurVal) {
+            CurVal = Target;
+            Redraw = TRUE;
+          }
+        } else if ((Event.MouseX >= ApplyX) && (Event.MouseX < (ApplyX + 160)) &&
+                   (Event.MouseY >= ActionY) && (Event.MouseY < (ActionY + 44)))
+        {
+          CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
+          Uint64ToHiiValue (Stmt->CurrentValue.Type, CurVal, &NewValue->Value);
+          if (Title != NULL) {
+            FreePool (Title);
+          }
+          return TRUE;
+        }
+      } else if (Event.Type == GuiInputEnter) {
         CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
         Uint64ToHiiValue (Stmt->CurrentValue.Type, CurVal, &NewValue->Value);
         if (Title != NULL) {
           FreePool (Title);
         }
         return TRUE;
+      } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
+        if (Title != NULL) {
+          FreePool (Title);
+        }
+        return FALSE;
       }
-    } else if (Event.Type == GuiInputEnter) {
-      CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
-      Uint64ToHiiValue (Stmt->CurrentValue.Type, CurVal, &NewValue->Value);
-      if (Title != NULL) {
-        FreePool (Title);
-      }
-      return TRUE;
-    } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
-      if (Title != NULL) {
-        FreePool (Title);
-      }
-      return FALSE;
     }
   }
 }
 
-
-STATIC
-VOID
-DrawStringEllipsis (
-  IN OUT GUI_CANVAS                     *Canvas,
-  IN     INTN                           X,
-  IN     INTN                           Y,
-  IN     CONST CHAR16                   *Str,
-  IN     INTN                           MaxWidth,
-  IN     INTN                           Scale,
-  IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
-  )
-{
-  CHAR16  Buf[256];
-  UINTN   Len;
-
-  if ((Str == NULL) || (MaxWidth <= 0)) {
-    return;
-  }
-
-  if (FontMeasureString (Str, Scale) <= MaxWidth) {
-    FontDrawString (Canvas, X, Y, Str, Scale, Color);
-    return;
-  }
-
-  UnicodeSPrint (Buf, sizeof (Buf), L"%s", Str);
-  Len = StrLen (Buf);
-  while (Len > 0) {
-    if (Len + 3 < 256) {
-      Buf[Len]     = L'.';
-      Buf[Len + 1] = L'.';
-      Buf[Len + 2] = L'.';
-      Buf[Len + 3] = L'\0';
-      if (FontMeasureString (Buf, Scale) <= MaxWidth) {
-        FontDrawString (Canvas, X, Y, Buf, Scale, Color);
-        return;
-      }
-    }
-    Len--;
-    Buf[Len] = L'\0';
-  }
-}
 
 STATIC
 BOOLEAN
@@ -1075,12 +1363,18 @@ RunOrderedListModal (
   INTN                     MouseX;
   INTN                     MouseY;
 
-  if ((Stmt->CurrentValue.Buffer == NULL) || (Stmt->CurrentValue.BufferLen == 0) || IsListEmpty (&Stmt->OptionListHead)) {
+  if ((Stmt == NULL) || (Stmt->OpCode == NULL) ||
+      (Stmt->CurrentValue.Buffer == NULL) || (Stmt->CurrentValue.BufferLen == 0) ||
+      IsListEmpty (&Stmt->OptionListHead))
+  {
     return FALSE;
   }
 
   OrderList = (EFI_IFR_ORDERED_LIST *)Stmt->OpCode;
   FirstOpt  = DISPLAY_QUESTION_OPTION_FROM_LINK (GetFirstNode (&Stmt->OptionListHead));
+  if ((FirstOpt == NULL) || (FirstOpt->OptionOpCode == NULL)) {
+    return FALSE;
+  }
   ValType   = FirstOpt->OptionOpCode->Type;
   ItemCount = 0;
 
@@ -1113,147 +1407,147 @@ RunOrderedListModal (
   Scroll  = 0;
   MaxRows = (ItemCount > 8) ? 8 : ItemCount;
   ModalW  = 780;
-  ModalH  = 86 + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H) + 84;
-  ModalX  = ((INTN)mCanvas.Width - ModalW) / 2;
-  ModalY  = ((INTN)mCanvas.Height - ModalH) / 2;
+  {
+    INTN  FixedH    = 86 + 84;
+    INTN  AvailRows = ((INTN)mCanvas.Height - (MODAL_MARGIN * 2) - FixedH) / LAYOUT_ROW_H;
+    if (AvailRows < 1) {
+      AvailRows = 1;
+    }
+    if (MaxRows > (UINTN)AvailRows) {
+      MaxRows = (UINTN)AvailRows;
+    }
+    ModalH = FixedH + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H);
+  }
+  FitModalToCanvas (&ModalW, &ModalH, &ModalX, &ModalY);
   ListY   = ModalY + 78;
   BtnW    = 150;
   BtnY    = ModalY + ModalH - 64;
-  UpX     = ModalX + 24;
-  DownX   = UpX + BtnW + 14;
-  CancelX = ModalX + ModalW - 24 - BtnW;
-  ApplyX  = CancelX - 14 - BtnW;
+  {
+    INTN  SrcGap = 14;
+    INTN  MinW   = ModalW - 48;
+    INTN  TotalW = (4 * BtnW) + (3 * SrcGap);
+    if (TotalW > MinW) {
+      SrcGap = 8;
+      BtnW   = (MinW - (3 * SrcGap)) / 4;
+      if (BtnW < 32) {
+        BtnW = 32;
+      }
+      TotalW = (4 * BtnW) + (3 * SrcGap);
+    }
+    UpX     = ModalX + (ModalW - TotalW) / 2;
+    DownX   = UpX + BtnW + SrcGap;
+    ApplyX  = DownX + BtnW + SrcGap;
+    CancelX = ApplyX + BtnW + SrcGap;
+  }
 
   GetStatementHeader (Stmt, &PromptId, &HelpId, &TextTwoId);
   Title = HiiGetString (FormData->HiiHandle, PromptId, NULL);
 
+  CanvasRestoreCursor (&mCanvas);
   CanvasFillRectAlpha (&mCanvas, 0, 0, (INTN)mCanvas.Width, (INTN)mCanvas.Height, GUI_RGB (0, 0, 0), 160);
+  CanvasPresent (&mCanvas);
 
-  while (TRUE) {
-    UINTN  Idx;
-    CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
-    CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
+  {
+    BOOLEAN  Redraw = TRUE;
 
-    FontDrawString (&mCanvas, ModalX + 24, ModalY + 20, (Title != NULL) ? Title : L"Change Boot Order", 1, COLOR_ACCENT);
-    CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 64, ModalW - 40, 2, COLOR_BORDER);
+    while (TRUE) {
+      UINTN  Idx;
 
-    for (Idx = 0; (Idx < MaxRows) && ((Scroll + Idx) < ItemCount); Idx++) {
-      UINTN       CurIdx = Scroll + Idx;
-      INTN        RowY   = ListY + (INTN)Idx * LAYOUT_ROW_H;
-      EFI_STRING  OptStr = HiiGetString (FormData->HiiHandle, OrderedOpts[CurIdx]->OptionOpCode->Option, NULL);
-      CHAR16      LineBuf[192];
+      if (Redraw) {
+        CanvasClearCursor (&mCanvas);
+        CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
+        CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
 
-      if (CurIdx == SelIdx) {
-        CanvasFillRect (&mCanvas, ModalX + 12, RowY, ModalW - 28, LAYOUT_ROW_H - 4, COLOR_BG_ROW_HOVER);
-        CanvasFillRect (&mCanvas, ModalX + 12, RowY, LAYOUT_ACCENT_BAR_W, LAYOUT_ROW_H - 4, COLOR_ACCENT);
-      }
+        DrawStringEllipsis (
+          &mCanvas,
+          ModalX + 24,
+          ModalY + 20,
+          (Title != NULL) ? Title : L"Change Boot Order",
+          ModalW - 48,
+          1,
+          COLOR_ACCENT
+          );
+        CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 64, ModalW - 40, 2, COLOR_BORDER);
 
-      UnicodeSPrint (LineBuf, sizeof (LineBuf), L"%u. %s", (UINT32)(CurIdx + 1), (OptStr != NULL) ? OptStr : L"Entry");
-      DrawStringEllipsis (
-        &mCanvas,
-        ModalX + 28,
-        RowY + (LAYOUT_ROW_H - 4 - FontLineHeight ()) / 2,
-        LineBuf,
-        ModalW - 68,
-        1,
-        (CurIdx == SelIdx) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_SECONDARY
-        );
-      if (OptStr != NULL) {
-        FreePool (OptStr);
-      }
-    }
+        for (Idx = 0; (Idx < MaxRows) && ((Scroll + Idx) < ItemCount); Idx++) {
+          UINTN       CurIdx = Scroll + Idx;
+          INTN        RowY   = ListY + (INTN)Idx * LAYOUT_ROW_H;
+          EFI_STRING  OptStr = HiiGetString (FormData->HiiHandle, OrderedOpts[CurIdx]->OptionOpCode->Option, NULL);
+          CHAR16      LineBuf[192];
 
-    if (ItemCount > MaxRows) {
-      INTN  TrackX = ModalX + ModalW - 14;
-      INTN  TrackH = (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H);
-      INTN  ThumbH = (INTN)(((UINTN)TrackH * MaxRows) / ItemCount);
-      INTN  ThumbY;
-      if (ThumbH < 24) {
-        ThumbH = 24;
-      }
-      ThumbY = ListY + (INTN)(((UINTN)(TrackH - ThumbH) * Scroll) / (ItemCount - MaxRows));
-      CanvasFillRect (&mCanvas, TrackX, ListY, 5, TrackH, COLOR_BG_HEADER);
-      CanvasFillRect (&mCanvas, TrackX, ThumbY, 5, ThumbH, COLOR_ACCENT);
-    }
+          if (CurIdx == SelIdx) {
+            CanvasFillRect (&mCanvas, ModalX + 12, RowY, ModalW - 28, LAYOUT_ROW_H - 4, COLOR_BG_ROW_HOVER);
+            CanvasFillRect (&mCanvas, ModalX + 12, RowY, LAYOUT_ACCENT_BAR_W, LAYOUT_ROW_H - 4, COLOR_ACCENT);
+          }
 
-    {
-      CONST CHAR16  *UpLbl    = L"Up (+)";
-      CONST CHAR16  *DownLbl  = L"Down (-)";
-      CONST CHAR16  *ApplyLbl = L"Apply";
-      CONST CHAR16  *CancLbl  = L"Cancel";
-      INTN          TextY     = BtnY + (42 - FontLineHeight ()) / 2;
-
-      CanvasFillRect (&mCanvas, UpX, BtnY, BtnW, 42, COLOR_BG_ROW_HOVER);
-      CanvasDrawBorder (&mCanvas, UpX, BtnY, BtnW, 42, 1, COLOR_BORDER);
-      FontDrawString (&mCanvas, UpX + (BtnW - FontMeasureString (UpLbl, 1)) / 2, TextY, UpLbl, 1, (SelIdx > 0) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_DIM);
-
-      CanvasFillRect (&mCanvas, DownX, BtnY, BtnW, 42, COLOR_BG_ROW_HOVER);
-      CanvasDrawBorder (&mCanvas, DownX, BtnY, BtnW, 42, 1, COLOR_BORDER);
-      FontDrawString (&mCanvas, DownX + (BtnW - FontMeasureString (DownLbl, 1)) / 2, TextY, DownLbl, 1, ((SelIdx + 1) < ItemCount) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_DIM);
-
-      CanvasFillRect (&mCanvas, ApplyX, BtnY, BtnW, 42, COLOR_ACCENT);
-      FontDrawString (&mCanvas, ApplyX + (BtnW - FontMeasureString (ApplyLbl, 1)) / 2, TextY, ApplyLbl, 1, COLOR_TEXT_PRIMARY);
-
-      CanvasFillRect (&mCanvas, CancelX, BtnY, BtnW, 42, COLOR_BG_ROW_HOVER);
-      CanvasDrawBorder (&mCanvas, CancelX, BtnY, BtnW, 42, 1, COLOR_BORDER);
-      FontDrawString (&mCanvas, CancelX + (BtnW - FontMeasureString (CancLbl, 1)) / 2, TextY, CancLbl, 1, COLOR_TEXT_SECONDARY);
-    }
-
-    InputGetCursor (&MouseX, &MouseY);
-    CanvasDrawCursor (&mCanvas, MouseX, MouseY);
-    CanvasPresent (&mCanvas);
-
-    InputWaitEvent (&Event);
-    if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelIdx > 0)) {
-      SelIdx--;
-      if (SelIdx < Scroll) {
-        Scroll = SelIdx;
-      }
-    } else if (((Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) && ((SelIdx + 1) < ItemCount)) {
-      SelIdx++;
-      if (SelIdx >= (Scroll + MaxRows)) {
-        Scroll = SelIdx - MaxRows + 1;
-      }
-    } else if ((Event.Type == GuiInputPlus) && (SelIdx > 0)) {
-      UINT64                   TmpV = OrderedVals[SelIdx - 1];
-      DISPLAY_QUESTION_OPTION  *TmpO = OrderedOpts[SelIdx - 1];
-      OrderedVals[SelIdx - 1] = OrderedVals[SelIdx];
-      OrderedOpts[SelIdx - 1] = OrderedOpts[SelIdx];
-      OrderedVals[SelIdx]     = TmpV;
-      OrderedOpts[SelIdx]     = TmpO;
-      SelIdx--;
-      if (SelIdx < Scroll) {
-        Scroll = SelIdx;
-      }
-    } else if ((Event.Type == GuiInputMinus) && ((SelIdx + 1) < ItemCount)) {
-      UINT64                   TmpV = OrderedVals[SelIdx + 1];
-      DISPLAY_QUESTION_OPTION  *TmpO = OrderedOpts[SelIdx + 1];
-      OrderedVals[SelIdx + 1] = OrderedVals[SelIdx];
-      OrderedOpts[SelIdx + 1] = OrderedOpts[SelIdx];
-      OrderedVals[SelIdx]     = TmpV;
-      OrderedOpts[SelIdx]     = TmpO;
-      SelIdx++;
-      if (SelIdx >= (Scroll + MaxRows)) {
-        Scroll = SelIdx - MaxRows + 1;
-      }
-    } else if (Event.Type == GuiInputMouseClick) {
-      if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
-          (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)) ||
-          ((Event.MouseX >= CancelX) && (Event.MouseX < (CancelX + BtnW)) &&
-           (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42))))
-      {
-        if (Title != NULL) {
-          FreePool (Title);
+          UnicodeSPrint (LineBuf, sizeof (LineBuf), L"%u. %s", (UINT32)(CurIdx + 1), (OptStr != NULL) ? OptStr : L"Entry");
+          DrawStringEllipsis (
+            &mCanvas,
+            ModalX + 28,
+            RowY + (LAYOUT_ROW_H - 4 - FontLineHeight ()) / 2,
+            LineBuf,
+            ModalW - 68,
+            1,
+            (CurIdx == SelIdx) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_SECONDARY
+            );
+          if (OptStr != NULL) {
+            FreePool (OptStr);
+          }
         }
-        return FALSE;
-      } else if ((Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H)))) {
-        UINTN  Clicked = (UINTN)((Event.MouseY - ListY) / LAYOUT_ROW_H);
-        if ((Scroll + Clicked) < ItemCount) {
-          SelIdx = Scroll + Clicked;
+
+        DrawScrollbar (
+          ModalX + ModalW - 12,
+          ListY,
+          (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H),
+          6,
+          MaxRows,
+          ItemCount,
+          Scroll
+          );
+
+        {
+          CONST CHAR16  *UpLbl    = L"Up (+)";
+          CONST CHAR16  *DownLbl  = L"Down (-)";
+          CONST CHAR16  *ApplyLbl = L"Apply";
+          CONST CHAR16  *CancLbl  = L"Cancel";
+
+          CanvasFillRect (&mCanvas, UpX, BtnY, BtnW, 42, COLOR_BG_ROW_HOVER);
+          CanvasDrawBorder (&mCanvas, UpX, BtnY, BtnW, 42, 1, COLOR_BORDER);
+          DrawCenteredClipped (UpX, BtnY, BtnW, 42, UpLbl, (SelIdx > 0) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_DIM);
+
+          CanvasFillRect (&mCanvas, DownX, BtnY, BtnW, 42, COLOR_BG_ROW_HOVER);
+          CanvasDrawBorder (&mCanvas, DownX, BtnY, BtnW, 42, 1, COLOR_BORDER);
+          DrawCenteredClipped (DownX, BtnY, BtnW, 42, DownLbl, ((SelIdx + 1) < ItemCount) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_DIM);
+
+          CanvasFillRect (&mCanvas, ApplyX, BtnY, BtnW, 42, COLOR_ACCENT);
+          DrawCenteredClipped (ApplyX, BtnY, BtnW, 42, ApplyLbl, COLOR_TEXT_PRIMARY);
+
+          CanvasFillRect (&mCanvas, CancelX, BtnY, BtnW, 42, COLOR_BG_ROW_HOVER);
+          CanvasDrawBorder (&mCanvas, CancelX, BtnY, BtnW, 42, 1, COLOR_BORDER);
+          DrawCenteredClipped (CancelX, BtnY, BtnW, 42, CancLbl, COLOR_TEXT_SECONDARY);
         }
-      } else if ((Event.MouseX >= UpX) && (Event.MouseX < (UpX + BtnW)) &&
-                 (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42)) && (SelIdx > 0))
-      {
+
+        InputGetCursor (&MouseX, &MouseY);
+        CanvasDrawCursor (&mCanvas, MouseX, MouseY);
+        CanvasPresentRect (&mCanvas, ModalX, ModalY, ModalW, ModalH);
+        CanvasPresentCursor (&mCanvas);
+        Redraw = FALSE;
+      }
+
+      InputWaitEvent (&Event);
+      if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelIdx > 0)) {
+        SelIdx--;
+        if (SelIdx < Scroll) {
+          Scroll = SelIdx;
+        }
+        Redraw = TRUE;
+      } else if (((Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) && ((SelIdx + 1) < ItemCount)) {
+        SelIdx++;
+        if (SelIdx >= (Scroll + MaxRows)) {
+          Scroll = SelIdx - MaxRows + 1;
+        }
+        Redraw = TRUE;
+      } else if ((Event.Type == GuiInputPlus) && (SelIdx > 0)) {
         UINT64                   TmpV = OrderedVals[SelIdx - 1];
         DISPLAY_QUESTION_OPTION  *TmpO = OrderedOpts[SelIdx - 1];
         OrderedVals[SelIdx - 1] = OrderedVals[SelIdx];
@@ -1264,9 +1558,8 @@ RunOrderedListModal (
         if (SelIdx < Scroll) {
           Scroll = SelIdx;
         }
-      } else if ((Event.MouseX >= DownX) && (Event.MouseX < (DownX + BtnW)) &&
-                 (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42)) && ((SelIdx + 1) < ItemCount))
-      {
+        Redraw = TRUE;
+      } else if ((Event.Type == GuiInputMinus) && ((SelIdx + 1) < ItemCount)) {
         UINT64                   TmpV = OrderedVals[SelIdx + 1];
         DISPLAY_QUESTION_OPTION  *TmpO = OrderedOpts[SelIdx + 1];
         OrderedVals[SelIdx + 1] = OrderedVals[SelIdx];
@@ -1277,9 +1570,81 @@ RunOrderedListModal (
         if (SelIdx >= (Scroll + MaxRows)) {
           Scroll = SelIdx - MaxRows + 1;
         }
-      } else if ((Event.MouseX >= ApplyX) && (Event.MouseX < (ApplyX + BtnW)) &&
-                 (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42)))
-      {
+        Redraw = TRUE;
+      } else if (Event.Type == GuiInputMouseMove) {
+        CanvasDrawCursorFast (&mCanvas, Event.MouseX, Event.MouseY);
+      } else if (Event.Type == GuiInputMouseClick) {
+        if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
+            (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)) ||
+            ((Event.MouseX >= CancelX) && (Event.MouseX < (CancelX + BtnW)) &&
+             (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42))))
+        {
+          if (Title != NULL) {
+            FreePool (Title);
+          }
+          return FALSE;
+        } else if ((Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)LAYOUT_ROW_H)))) {
+          UINTN  Clicked = (UINTN)((Event.MouseY - ListY) / LAYOUT_ROW_H);
+          if ((Scroll + Clicked) < ItemCount) {
+            if ((Scroll + Clicked) != SelIdx) {
+              SelIdx = Scroll + Clicked;
+              Redraw = TRUE;
+            }
+          }
+        } else if ((Event.MouseX >= UpX) && (Event.MouseX < (UpX + BtnW)) &&
+                   (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42)) && (SelIdx > 0))
+        {
+          UINT64                   TmpV = OrderedVals[SelIdx - 1];
+          DISPLAY_QUESTION_OPTION  *TmpO = OrderedOpts[SelIdx - 1];
+          OrderedVals[SelIdx - 1] = OrderedVals[SelIdx];
+          OrderedOpts[SelIdx - 1] = OrderedOpts[SelIdx];
+          OrderedVals[SelIdx]     = TmpV;
+          OrderedOpts[SelIdx]     = TmpO;
+          SelIdx--;
+          if (SelIdx < Scroll) {
+            Scroll = SelIdx;
+          }
+          Redraw = TRUE;
+        } else if ((Event.MouseX >= DownX) && (Event.MouseX < (DownX + BtnW)) &&
+                   (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42)) && ((SelIdx + 1) < ItemCount))
+        {
+          UINT64                   TmpV = OrderedVals[SelIdx + 1];
+          DISPLAY_QUESTION_OPTION  *TmpO = OrderedOpts[SelIdx + 1];
+          OrderedVals[SelIdx + 1] = OrderedVals[SelIdx];
+          OrderedOpts[SelIdx + 1] = OrderedOpts[SelIdx];
+          OrderedVals[SelIdx]     = TmpV;
+          OrderedOpts[SelIdx]     = TmpO;
+          SelIdx++;
+          if (SelIdx >= (Scroll + MaxRows)) {
+            Scroll = SelIdx - MaxRows + 1;
+          }
+          Redraw = TRUE;
+        } else if ((Event.MouseX >= ApplyX) && (Event.MouseX < (ApplyX + BtnW)) &&
+                   (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + 42)))
+        {
+          UINT8  *OutBuf = AllocateZeroPool (Stmt->CurrentValue.BufferLen);
+          if (OutBuf != NULL) {
+            for (Idx = 0; Idx < ItemCount; Idx++) {
+              SetArrayData (OutBuf, ValType, Idx, OrderedVals[Idx]);
+            }
+            if (CompareMem (OutBuf, Stmt->CurrentValue.Buffer, Stmt->CurrentValue.BufferLen) == 0) {
+              FreePool (OutBuf);
+              if (Title != NULL) {
+                FreePool (Title);
+              }
+              return FALSE;
+            }
+            CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
+            NewValue->Type      = EFI_IFR_TYPE_BUFFER;
+            NewValue->Buffer    = OutBuf;
+            NewValue->BufferLen = Stmt->CurrentValue.BufferLen;
+            if (Title != NULL) {
+              FreePool (Title);
+            }
+            return TRUE;
+          }
+        }
+      } else if (Event.Type == GuiInputEnter) {
         UINT8  *OutBuf = AllocateZeroPool (Stmt->CurrentValue.BufferLen);
         if (OutBuf != NULL) {
           for (Idx = 0; Idx < ItemCount; Idx++) {
@@ -1301,34 +1666,12 @@ RunOrderedListModal (
           }
           return TRUE;
         }
-      }
-    } else if (Event.Type == GuiInputEnter) {
-      UINT8  *OutBuf = AllocateZeroPool (Stmt->CurrentValue.BufferLen);
-      if (OutBuf != NULL) {
-        for (Idx = 0; Idx < ItemCount; Idx++) {
-          SetArrayData (OutBuf, ValType, Idx, OrderedVals[Idx]);
-        }
-        if (CompareMem (OutBuf, Stmt->CurrentValue.Buffer, Stmt->CurrentValue.BufferLen) == 0) {
-          FreePool (OutBuf);
-          if (Title != NULL) {
-            FreePool (Title);
-          }
-          return FALSE;
-        }
-        CopyMem (NewValue, &Stmt->CurrentValue, sizeof (EFI_HII_VALUE));
-        NewValue->Type      = EFI_IFR_TYPE_BUFFER;
-        NewValue->Buffer    = OutBuf;
-        NewValue->BufferLen = Stmt->CurrentValue.BufferLen;
+      } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
         if (Title != NULL) {
           FreePool (Title);
         }
-        return TRUE;
+        return FALSE;
       }
-    } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
-      if (Title != NULL) {
-        FreePool (Title);
-      }
-      return FALSE;
     }
   }
 }
@@ -1389,6 +1732,269 @@ ConfirmSaveAndExit (
            ) == 0;
 }
 
+STATIC
+VOID
+DrawFormRow (
+  IN FORM_DISPLAY_ENGINE_FORM       *FormData,
+  IN FORM_DISPLAY_ENGINE_STATEMENT  *Stmt,
+  IN BOOLEAN                        Selected,
+  IN INTN                           MainX,
+  IN INTN                           RowY,
+  IN INTN                           MainW
+  )
+{
+  EFI_STRING_ID                  PromptId;
+  EFI_STRING_ID                  HelpId;
+  EFI_STRING_ID                  TextTwoId;
+  EFI_STRING                     Prompt;
+  CHAR16                         ValBuf[128];
+  BOOLEAN                        ValAccent;
+  BOOLEAN                        Selectable;
+  BOOLEAN                        IsSubtitle;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  TxtCol;
+  INTN                           TxtY;
+  INTN                           MaxValW;
+  INTN                           ValW;
+  INTN                           RightReserve;
+  INTN                           MaxPromptW;
+  UINT8                          Op;
+
+  if ((FormData == NULL) || (Stmt == NULL) || (Stmt->OpCode == NULL)) {
+    return;
+  }
+
+  Op         = Stmt->OpCode->OpCode;
+  TxtY       = RowY + (LAYOUT_ROW_H - 4 - FontLineHeight ()) / 2;
+  Selectable = IsStatementSelectable (Stmt);
+  IsSubtitle = (Op == EFI_IFR_SUBTITLE_OP);
+
+  GetStatementHeader (Stmt, &PromptId, &HelpId, &TextTwoId);
+  Prompt = (PromptId != 0) ? HiiGetString (FormData->HiiHandle, PromptId, NULL) : NULL;
+
+  if (Selected && Selectable) {
+    CanvasFillRect (&mCanvas, MainX + 8, RowY, MainW - 24, LAYOUT_ROW_H - 4, COLOR_BG_ROW_HOVER);
+    CanvasFillRect (&mCanvas, MainX + 8, RowY, LAYOUT_ACCENT_BAR_W, LAYOUT_ROW_H - 4, COLOR_ACCENT);
+  }
+
+  if ((Stmt->Attribute & HII_DISPLAY_GRAYOUT) != 0) {
+    TxtCol = COLOR_TEXT_DIM;
+  } else if (IsSubtitle) {
+    TxtCol = COLOR_ACCENT;
+  } else if (!Selectable) {
+    TxtCol = COLOR_TEXT_SECONDARY;
+  } else {
+    TxtCol = COLOR_TEXT_PRIMARY;
+  }
+
+  ValBuf[0]    = L'\0';
+  ValAccent    = FALSE;
+  ValW         = 0;
+  MaxValW      = (MainW - 56) / 2;
+  if (MaxValW < 40) {
+    MaxValW = 40;
+  }
+  RightReserve = 36;
+  if (Op == EFI_IFR_CHECKBOX_OP) {
+    RightReserve = 28 + 54 + 20;
+  } else {
+    FormatStatementValue (FormData, Stmt, ValBuf, sizeof (ValBuf), &ValAccent);
+    if (ValBuf[0] != L'\0') {
+      ValW = FontMeasureString (ValBuf, LAYOUT_FONT_SCALE);
+      if (ValW > MaxValW) {
+        ValW = MaxValW;
+      }
+      RightReserve = 28 + ValW + 20;
+    }
+  }
+
+  MaxPromptW = MainW - 28 - RightReserve;
+  if (MaxPromptW < 24) {
+    MaxPromptW = 24;
+  }
+  if (Prompt != NULL) {
+    DrawStringEllipsis (&mCanvas, MainX + 28, TxtY, Prompt, MaxPromptW, LAYOUT_FONT_SCALE, TxtCol);
+    FreePool (Prompt);
+  }
+
+  if (IsSubtitle) {
+    CanvasFillRect (&mCanvas, MainX + 28, RowY + LAYOUT_ROW_H - 8, MainW - 56, 1, COLOR_BORDER);
+  }
+
+  if (Op == EFI_IFR_CHECKBOX_OP) {
+    CanvasDrawToggleSwitch (
+      &mCanvas,
+      MainX + MainW - 28 - 54,
+      RowY + (LAYOUT_ROW_H - 4 - 26) / 2,
+      54,
+      26,
+      (Stmt->CurrentValue.Value.b != FALSE)
+      );
+  } else if (ValBuf[0] != L'\0') {
+    INTN  RawValW = FontMeasureString (ValBuf, LAYOUT_FONT_SCALE);
+    INTN  DrawValW = (RawValW <= MaxValW) ? RawValW : MaxValW;
+    INTN  DrawValX = MainX + MainW - 28 - DrawValW;
+    if (DrawValW > 0) {
+      DrawStringEllipsis (
+        &mCanvas,
+        DrawValX,
+        TxtY,
+        ValBuf,
+        DrawValW,
+        LAYOUT_FONT_SCALE,
+        ValAccent ? COLOR_ACCENT : COLOR_TEXT_SECONDARY
+        );
+    }
+  }
+}
+
+STATIC
+VOID
+DrawHelpContent (
+  IN FORM_DISPLAY_ENGINE_FORM       *FormData,
+  IN FORM_DISPLAY_ENGINE_STATEMENT  **Items,
+  IN UINTN                          ItemCount,
+  IN UINTN                          Selected,
+  IN INTN                           HelpX,
+  IN INTN                           HelpY,
+  IN INTN                           HelpW,
+  IN INTN                           HelpDividerY
+  )
+{
+  INTN   ContentX = HelpX + LAYOUT_BORDER_W;
+  INTN   ContentY = HelpY + LAYOUT_BORDER_W;
+  INTN   ContentW = HelpW - (LAYOUT_BORDER_W * 2);
+  INTN   ContentH = HelpDividerY + 1 - ContentY;
+
+  if ((ContentW <= 0) || (ContentH <= 0)) {
+    return;
+  }
+
+  CanvasFillRect (&mCanvas, ContentX, ContentY, ContentW, ContentH, COLOR_BG_CARD);
+  FontDrawString (&mCanvas, HelpX + 20, HelpY + 18, L"HELP / INFO", LAYOUT_FONT_SCALE, COLOR_ACCENT);
+  CanvasFillRect (&mCanvas, HelpX + 20, HelpY + 56, HelpW - 40, 2, COLOR_BORDER);
+
+  if (ItemCount > 0) {
+    EFI_STRING_ID  SelPromptId;
+    EFI_STRING_ID  SelHelpId;
+    EFI_STRING_ID  SelTextTwoId;
+
+    GetStatementHeader (Items[Selected], &SelPromptId, &SelHelpId, &SelTextTwoId);
+    if (SelHelpId != 0) {
+      EFI_STRING  HelpStr = HiiGetString (FormData->HiiHandle, SelHelpId, NULL);
+      if (HelpStr != NULL) {
+        INTN  TextX  = HelpX + 20;
+        INTN  TextY  = HelpY + 76;
+        INTN  TextW  = HelpW - 40;
+        INTN  TextH  = (HelpDividerY - 8) - TextY;
+        if ((TextW > 0) && (TextH > 0)) {
+          FontDrawStringWrappedClipped (&mCanvas, TextX, TextY, TextW, TextH, HelpStr, LAYOUT_FONT_SCALE, COLOR_TEXT_SECONDARY);
+        }
+        FreePool (HelpStr);
+      }
+    }
+  }
+
+  if (HelpDividerY > HelpY + LAYOUT_BORDER_W) {
+    CanvasFillRect (&mCanvas, HelpX + 20, HelpDividerY, HelpW - 40, 1, COLOR_BORDER);
+  }
+}
+
+STATIC
+VOID
+RefreshFormSelection (
+  IN FORM_DISPLAY_ENGINE_FORM       *FormData,
+  IN FORM_DISPLAY_ENGINE_STATEMENT  **Items,
+  IN UINTN                          ItemCount,
+  IN UINTN                          OldSelected,
+  IN UINTN                          NewSelected,
+  IN UINTN                          OldScroll,
+  IN UINTN                          NewScroll,
+  IN UINTN                          MaxVisibleRows,
+  IN INTN                           MainX,
+  IN INTN                           MainY,
+  IN INTN                           MainW,
+  IN INTN                           MainH,
+  IN INTN                           HelpX,
+  IN INTN                           HelpY,
+  IN INTN                           HelpW,
+  IN INTN                           HelpDividerY
+  )
+{
+  INTN  MouseX;
+  INTN  MouseY;
+  INTN  HelpContentX = HelpX + LAYOUT_BORDER_W;
+  INTN  HelpContentY = HelpY + LAYOUT_BORDER_W;
+  INTN  HelpContentW = HelpW - (LAYOUT_BORDER_W * 2);
+  INTN  HelpContentH = HelpDividerY + 1 - HelpContentY;
+
+  CanvasClearCursor (&mCanvas);
+
+  if (OldScroll != NewScroll) {
+    CanvasFillRect (
+      &mCanvas,
+      MainX + LAYOUT_BORDER_W,
+      MainY + LAYOUT_BORDER_W,
+      MainW - (LAYOUT_BORDER_W * 2),
+      MainH - (LAYOUT_BORDER_W * 2),
+      COLOR_BG_CARD
+      );
+
+    for (UINTN Row = 0; (Row < MaxVisibleRows) && ((NewScroll + Row) < ItemCount); Row++) {
+      INTN  RowY = MainY + LAYOUT_CARD_PAD + (INTN)Row * LAYOUT_ROW_H;
+      DrawFormRow (FormData, Items[NewScroll + Row], (NewScroll + Row) == NewSelected, MainX, RowY, MainW);
+    }
+
+    DrawScrollbar (
+      MainX + MainW - 12,
+      MainY + LAYOUT_CARD_PAD,
+      (INTN)(MaxVisibleRows * (UINTN)LAYOUT_ROW_H),
+      6,
+      MaxVisibleRows,
+      ItemCount,
+      NewScroll
+      );
+
+    CanvasPresentRect (
+      &mCanvas,
+      MainX + LAYOUT_BORDER_W,
+      MainY + LAYOUT_BORDER_W,
+      MainW - (LAYOUT_BORDER_W * 2),
+      MainH - (LAYOUT_BORDER_W * 2)
+      );
+
+    DrawHelpContent (FormData, Items, ItemCount, NewSelected, HelpX, HelpY, HelpW, HelpDividerY);
+    if ((HelpContentW > 0) && (HelpContentH > 0)) {
+      CanvasPresentRect (&mCanvas, HelpContentX, HelpContentY, HelpContentW, HelpContentH);
+    }
+  } else {
+    UINTN  OldRow = (OldSelected >= NewScroll) ? (OldSelected - NewScroll) : MAX_UINTN;
+    UINTN  NewRow = (NewSelected >= NewScroll) ? (NewSelected - NewScroll) : MAX_UINTN;
+
+    if ((OldRow < MaxVisibleRows) && ((NewScroll + OldRow) < ItemCount)) {
+      INTN  RowY = MainY + LAYOUT_CARD_PAD + (INTN)OldRow * LAYOUT_ROW_H;
+      CanvasFillRect (&mCanvas, MainX + 8, RowY, MainW - 24, LAYOUT_ROW_H - 4, COLOR_BG_CARD);
+      DrawFormRow (FormData, Items[NewScroll + OldRow], FALSE, MainX, RowY, MainW);
+      CanvasPresentRect (&mCanvas, MainX + 8, RowY, MainW - 24, LAYOUT_ROW_H - 4);
+    }
+
+    if ((NewRow < MaxVisibleRows) && (NewRow != OldRow) && ((NewScroll + NewRow) < ItemCount)) {
+      INTN  RowY = MainY + LAYOUT_CARD_PAD + (INTN)NewRow * LAYOUT_ROW_H;
+      CanvasFillRect (&mCanvas, MainX + 8, RowY, MainW - 24, LAYOUT_ROW_H - 4, COLOR_BG_CARD);
+      DrawFormRow (FormData, Items[NewScroll + NewRow], TRUE, MainX, RowY, MainW);
+      CanvasPresentRect (&mCanvas, MainX + 8, RowY, MainW - 24, LAYOUT_ROW_H - 4);
+    }
+
+    DrawHelpContent (FormData, Items, ItemCount, NewSelected, HelpX, HelpY, HelpW, HelpDividerY);
+    if ((HelpContentW > 0) && (HelpContentH > 0)) {
+      CanvasPresentRect (&mCanvas, HelpContentX, HelpContentY, HelpContentW, HelpContentH);
+    }
+  }
+
+  InputGetCursor (&MouseX, &MouseY);
+  CanvasDrawCursor (&mCanvas, MouseX, MouseY);
+  CanvasPresentCursor (&mCanvas);
+}
+
 EFI_STATUS
 GuiRenderForm (
   IN  FORM_DISPLAY_ENGINE_FORM  *FormData,
@@ -1403,6 +2009,7 @@ GuiRenderForm (
   UINTN                          ScrollOffset;
   UINTN                          MaxVisibleRows;
   CHAR16                         HeaderText[128];
+  CONST CHAR16                   *QLabels[3] = { L"Back (Bksp)", L"Discard (Esc)", L"Save (F10)" };
   EFI_STRING                     FormTitle;
   BOOLEAN                        IsRootForm;
   INTN                           MainX;
@@ -1415,16 +2022,24 @@ GuiRenderForm (
   INTN                           HelpH;
   INTN                           QBtnW;
   INTN                           QBtnH;
-  INTN                           QBtnY;
-  INTN                           QBackX;
-  INTN                           QDiscX;
-  INTN                           QSaveX;
+  INTN                           QBtnX[3];
+  INTN                           QBtnYPos[3];
+  INTN                           HelpDividerY;
   GUI_INPUT_EVENT                Event;
   INTN                           MouseX;
   INTN                           MouseY;
   UINTN                          Idx;
 
+  if (UserInputData == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
   ZeroMem (UserInputData, sizeof (USER_INPUT));
+  if (FormData == NULL) {
+    UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
+    return EFI_INVALID_PARAMETER;
+  }
+
   Status = EnsureGuiReady ();
   if (EFI_ERROR (Status)) {
     UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
@@ -1488,20 +2103,80 @@ GuiRenderForm (
   MainX          = LAYOUT_PADDING;
   MainY          = LAYOUT_HEADER_H + LAYOUT_PADDING;
   MainW          = ((INTN)mCanvas.Width * LAYOUT_MAIN_SPLIT) / 100 - LAYOUT_PADDING;
+  if (MainW < 160) {
+    MainW = 160;
+  }
   MainH          = (INTN)mCanvas.Height - LAYOUT_HEADER_H - LAYOUT_FOOTER_H - (LAYOUT_PADDING * 2);
+  if (MainH < (LAYOUT_ROW_H + (LAYOUT_CARD_PAD * 2))) {
+    MainH = LAYOUT_ROW_H + (LAYOUT_CARD_PAD * 2);
+  }
   HelpX          = MainX + MainW + LAYOUT_PADDING;
   HelpY          = MainY;
   HelpW          = (INTN)mCanvas.Width - HelpX - LAYOUT_PADDING;
+  if (HelpW < 160) {
+    INTN  MinHelpW = 160;
+    if (MinHelpW > (((INTN)mCanvas.Width - (LAYOUT_PADDING * 3)) / 2)) {
+      MinHelpW = ((INTN)mCanvas.Width - (LAYOUT_PADDING * 3)) / 2;
+    }
+    if (MinHelpW < 80) {
+      MinHelpW = 80;
+    }
+    MainW = (INTN)mCanvas.Width - (LAYOUT_PADDING * 3) - MinHelpW;
+    if (MainW < 120) {
+      MainW = 120;
+    }
+    HelpX = MainX + MainW + LAYOUT_PADDING;
+    HelpW = (INTN)mCanvas.Width - HelpX - LAYOUT_PADDING;
+  }
   HelpH          = MainH;
   MaxVisibleRows = (MainH > LAYOUT_ROW_H) ? (UINTN)((MainH - (LAYOUT_CARD_PAD * 2)) / LAYOUT_ROW_H) : 1;
+  if (MaxVisibleRows == 0) {
+    MaxVisibleRows = 1;
+  }
   ScrollOffset   = (Selected >= MaxVisibleRows) ? (Selected - MaxVisibleRows + 1) : 0;
 
-  QBtnH  = 42;
-  QBtnW  = (HelpW - 60) / 3;
-  QBtnY  = HelpY + HelpH - 64;
-  QBackX = HelpX + 20;
-  QDiscX = QBackX + QBtnW + 10;
-  QSaveX = QDiscX + QBtnW + 10;
+  {
+    INTN          MaxLblW     = 0;
+    INTN          InnerW      = HelpW - 40;
+    INTN          Gap         = 10;
+    INTN          MinQBtnY;
+
+    for (Idx = 0; Idx < 3; Idx++) {
+      INTN  LblW = FontMeasureString (QLabels[Idx], 1);
+      if (LblW > MaxLblW) {
+        MaxLblW = LblW;
+      }
+    }
+
+    QBtnH = 42;
+    if (InnerW >= ((3 * (MaxLblW + 16)) + (2 * Gap))) {
+      QBtnW = (InnerW - (2 * Gap)) / 3;
+      for (Idx = 0; Idx < 3; Idx++) {
+        QBtnX[Idx]   = HelpX + 20 + (INTN)Idx * (QBtnW + Gap);
+        QBtnYPos[Idx] = HelpY + HelpH - 64;
+      }
+    } else {
+      INTN  StackGap = 8;
+      INTN  TopY;
+      QBtnW = (InnerW > 40) ? InnerW : 40;
+      TopY  = HelpY + HelpH - 16 - ((3 * QBtnH) + (2 * StackGap));
+      if (TopY < (HelpY + 96)) {
+        TopY = HelpY + 96;
+      }
+      for (Idx = 0; Idx < 3; Idx++) {
+        QBtnX[Idx]   = HelpX + 20;
+        QBtnYPos[Idx] = TopY + (INTN)Idx * (QBtnH + StackGap);
+      }
+    }
+
+    MinQBtnY = QBtnYPos[0];
+    for (Idx = 1; Idx < 3; Idx++) {
+      if (QBtnYPos[Idx] < MinQBtnY) {
+        MinQBtnY = QBtnYPos[Idx];
+      }
+    }
+    HelpDividerY = MinQBtnY - 18;
+  }
 
   {
     BOOLEAN  NeedFullRedraw = TRUE;
@@ -1509,6 +2184,10 @@ GuiRenderForm (
     while (TRUE) {
       INTN  HeaderTextY;
       INTN  TeleW;
+      INTN  HeaderAvail;
+      INTN  TeleDrawW;
+      INTN  TeleX;
+      INTN  TitleMaxW;
 
       if (NeedFullRedraw) {
         CanvasClear (&mCanvas, COLOR_BG_MAIN);
@@ -1517,19 +2196,52 @@ GuiRenderForm (
         CanvasFillRect (&mCanvas, 0, 0, (INTN)mCanvas.Width, LAYOUT_HEADER_H, COLOR_BG_HEADER);
         CanvasFillRect (&mCanvas, 0, LAYOUT_HEADER_H - 3, (INTN)mCanvas.Width, 3, COLOR_ACCENT);
         HeaderTextY = (LAYOUT_HEADER_H - FontLineHeight ()) / 2 - 2;
+        HeaderAvail = (INTN)mCanvas.Width - (LAYOUT_PADDING * 2);
+        if (HeaderAvail < 40) {
+          HeaderAvail = 40;
+        }
 
-        FontDrawString (
+        TelemetryFormatHeader (HeaderText, sizeof (HeaderText));
+        TeleW = FontMeasureString (HeaderText, LAYOUT_FONT_SCALE);
+        if (TeleW > (HeaderAvail / 2)) {
+          TeleDrawW = HeaderAvail / 2;
+          if (TeleDrawW < 120) {
+            TeleDrawW = 120;
+          }
+        } else {
+          TeleDrawW = TeleW;
+        }
+        if (TeleDrawW > HeaderAvail - 80) {
+          TeleDrawW = HeaderAvail - 80;
+          if (TeleDrawW < 1) {
+            TeleDrawW = 1;
+          }
+        }
+        TeleX       = (INTN)mCanvas.Width - LAYOUT_PADDING - TeleDrawW;
+        TitleMaxW   = HeaderAvail - TeleDrawW - 24;
+        if (TitleMaxW < 40) {
+          TitleMaxW = 40;
+        }
+
+        DrawStringEllipsis (
           &mCanvas,
           LAYOUT_PADDING,
           HeaderTextY,
           (FormTitle != NULL) ? FormTitle : L"UEFI Setup",
+          TitleMaxW,
           LAYOUT_FONT_SCALE,
           COLOR_TEXT_PRIMARY
           );
 
-        TelemetryFormatHeader (HeaderText, sizeof (HeaderText));
-        TeleW = FontMeasureString (HeaderText, LAYOUT_FONT_SCALE);
-        FontDrawString (&mCanvas, (INTN)mCanvas.Width - LAYOUT_PADDING - TeleW, HeaderTextY, HeaderText, LAYOUT_FONT_SCALE, COLOR_TEXT_SECONDARY);
+        DrawStringEllipsis (
+          &mCanvas,
+          TeleX,
+          HeaderTextY,
+          HeaderText,
+          TeleDrawW,
+          LAYOUT_FONT_SCALE,
+          COLOR_TEXT_SECONDARY
+          );
 
         // Main Statements Card
         CanvasFillRect (&mCanvas, MainX, MainY, MainW, MainH, COLOR_BG_CARD);
@@ -1537,159 +2249,63 @@ GuiRenderForm (
 
         if (ItemCount == 0) {
           CONST CHAR16  *EmptyMsg = L"No configurable items on this page. Press Backspace or Right-Click to go back.";
-          INTN          MsgW      = FontMeasureString (EmptyMsg, LAYOUT_FONT_SCALE);
-          FontDrawString (&mCanvas, MainX + (MainW - MsgW) / 2, MainY + MainH / 2 - FontLineHeight () / 2, EmptyMsg, LAYOUT_FONT_SCALE, COLOR_TEXT_DIM);
+          DrawStringEllipsis (
+            &mCanvas,
+            MainX + 20,
+            MainY + MainH / 2 - FontLineHeight () / 2,
+            EmptyMsg,
+            MainW - 40,
+            LAYOUT_FONT_SCALE,
+            COLOR_TEXT_DIM
+            );
         }
 
         for (Idx = 0; (Idx < MaxVisibleRows) && ((ScrollOffset + Idx) < ItemCount); Idx++) {
-          UINTN                          CurIdx     = ScrollOffset + Idx;
-          INTN                           RowY       = MainY + LAYOUT_CARD_PAD + (INTN)Idx * LAYOUT_ROW_H;
-          INTN                           TxtY       = RowY + (LAYOUT_ROW_H - 4 - FontLineHeight ()) / 2;
-          EFI_STRING_ID                  PromptId;
-          EFI_STRING_ID                  HelpId;
-          EFI_STRING_ID                  TextTwoId;
-          EFI_STRING                     Prompt;
-          CHAR16                         ValBuf[128];
-          BOOLEAN                        ValAccent;
-          BOOLEAN                        Selectable;
-          BOOLEAN                        IsSubtitle;
-          EFI_GRAPHICS_OUTPUT_BLT_PIXEL  TxtCol;
+          UINTN  CurIdx = ScrollOffset + Idx;
+          INTN   RowY   = MainY + LAYOUT_CARD_PAD + (INTN)Idx * LAYOUT_ROW_H;
 
-          GetStatementHeader (Items[CurIdx], &PromptId, &HelpId, &TextTwoId);
-          Prompt     = (PromptId != 0) ? HiiGetString (FormData->HiiHandle, PromptId, NULL) : NULL;
-          Selectable = IsStatementSelectable (Items[CurIdx]);
-          IsSubtitle = (Items[CurIdx]->OpCode->OpCode == EFI_IFR_SUBTITLE_OP);
-
-          if ((CurIdx == Selected) && Selectable) {
-            CanvasFillRect (&mCanvas, MainX + 8, RowY, MainW - 24, LAYOUT_ROW_H - 4, COLOR_BG_ROW_HOVER);
-            CanvasFillRect (&mCanvas, MainX + 8, RowY, LAYOUT_ACCENT_BAR_W, LAYOUT_ROW_H - 4, COLOR_ACCENT);
-          }
-
-          if ((Items[CurIdx]->Attribute & HII_DISPLAY_GRAYOUT) != 0) {
-            TxtCol = COLOR_TEXT_DIM;
-          } else if (IsSubtitle) {
-            TxtCol = COLOR_ACCENT;
-          } else if (!Selectable) {
-            TxtCol = COLOR_TEXT_SECONDARY;
-          } else {
-            TxtCol = COLOR_TEXT_PRIMARY;
-          }
-
-          {
-            INTN  ValW         = 0;
-            INTN  RightReserve = 36;
-            INTN  MaxPromptW;
-
-            ValBuf[0] = L'\0';
-            ValAccent = FALSE;
-            if (Items[CurIdx]->OpCode->OpCode == EFI_IFR_CHECKBOX_OP) {
-              RightReserve = 28 + 54 + 20;
-            } else {
-              FormatStatementValue (FormData, Items[CurIdx], ValBuf, sizeof (ValBuf), &ValAccent);
-              if (ValBuf[0] != L'\0') {
-                ValW         = FontMeasureString (ValBuf, LAYOUT_FONT_SCALE);
-                RightReserve = 28 + ValW + 20;
-              }
-            }
-
-            MaxPromptW = MainW - 28 - RightReserve;
-            if (Prompt != NULL) {
-              DrawStringEllipsis (&mCanvas, MainX + 28, TxtY, Prompt, MaxPromptW, LAYOUT_FONT_SCALE, TxtCol);
-              FreePool (Prompt);
-            }
-
-            if (IsSubtitle) {
-              CanvasFillRect (&mCanvas, MainX + 28, RowY + LAYOUT_ROW_H - 8, MainW - 56, 1, COLOR_BORDER);
-            }
-
-            if (Items[CurIdx]->OpCode->OpCode == EFI_IFR_CHECKBOX_OP) {
-              CanvasDrawToggleSwitch (
-                &mCanvas,
-                MainX + MainW - 28 - 54,
-                RowY + (LAYOUT_ROW_H - 4 - 26) / 2,
-                54,
-                26,
-                (Items[CurIdx]->CurrentValue.Value.b != FALSE)
-                );
-            } else if (ValBuf[0] != L'\0') {
-              FontDrawString (
-                &mCanvas,
-                MainX + MainW - 28 - ValW,
-                TxtY,
-                ValBuf,
-                LAYOUT_FONT_SCALE,
-                ValAccent ? COLOR_ACCENT : COLOR_TEXT_SECONDARY
-                );
-            }
-          }
+          DrawFormRow (FormData, Items[CurIdx], CurIdx == Selected, MainX, RowY, MainW);
         }
 
-        // Scrollbar when form exceeds visible rows
-        if (ItemCount > MaxVisibleRows) {
-          INTN  TrackX = MainX + MainW - 12;
-          INTN  TrackY = MainY + LAYOUT_CARD_PAD;
-          INTN  TrackH = MainH - (LAYOUT_CARD_PAD * 2);
-          INTN  ThumbH = (INTN)(((UINTN)TrackH * MaxVisibleRows) / ItemCount);
-          INTN  ThumbY;
-          if (ThumbH < 28) {
-            ThumbH = 28;
-          }
-          ThumbY = TrackY + (INTN)(((UINTN)(TrackH - ThumbH) * ScrollOffset) / (ItemCount - MaxVisibleRows));
-          CanvasFillRect (&mCanvas, TrackX, TrackY, 6, TrackH, COLOR_BG_HEADER);
-          CanvasFillRect (&mCanvas, TrackX, ThumbY, 6, ThumbH, COLOR_ACCENT);
-        }
+        // Subtle vertical scrollbar when form exceeds visible rows
+        DrawScrollbar (
+          MainX + MainW - 12,
+          MainY + LAYOUT_CARD_PAD,
+          (INTN)(MaxVisibleRows * (UINTN)LAYOUT_ROW_H),
+          6,
+          MaxVisibleRows,
+          ItemCount,
+          ScrollOffset
+          );
 
         // Right Help & Quick Actions Panel
         CanvasFillRect (&mCanvas, HelpX, HelpY, HelpW, HelpH, COLOR_BG_CARD);
         CanvasDrawBorder (&mCanvas, HelpX, HelpY, HelpW, HelpH, LAYOUT_BORDER_W, COLOR_BORDER);
-        FontDrawString (&mCanvas, HelpX + 20, HelpY + 18, L"HELP / INFO", LAYOUT_FONT_SCALE, COLOR_ACCENT);
-        CanvasFillRect (&mCanvas, HelpX + 20, HelpY + 56, HelpW - 40, 2, COLOR_BORDER);
-
-        if (ItemCount > 0) {
-          EFI_STRING_ID  SelPromptId;
-          EFI_STRING_ID  SelHelpId;
-          EFI_STRING_ID  SelTextTwoId;
-          GetStatementHeader (Items[Selected], &SelPromptId, &SelHelpId, &SelTextTwoId);
-          if (SelHelpId != 0) {
-            EFI_STRING  HelpStr = HiiGetString (FormData->HiiHandle, SelHelpId, NULL);
-            if (HelpStr != NULL) {
-              FontDrawStringWrapped (&mCanvas, HelpX + 20, HelpY + 76, HelpW - 40, HelpStr, LAYOUT_FONT_SCALE, COLOR_TEXT_SECONDARY);
-              FreePool (HelpStr);
-            }
-          }
-        }
-
-        CanvasFillRect (&mCanvas, HelpX + 20, QBtnY - 18, HelpW - 40, 1, COLOR_BORDER);
+        DrawHelpContent (FormData, Items, ItemCount, Selected, HelpX, HelpY, HelpW, HelpDividerY);
 
         // Quick Action Buttons in Right Panel
         {
-          CONST CHAR16  *BackLbl = L"Back (Bksp)";
-          CONST CHAR16  *DiscLbl = L"Discard (Esc)";
-          CONST CHAR16  *SaveLbl = L"Save (F10)";
-          INTN          BackW    = FontMeasureString (BackLbl, 1);
-          INTN          DiscW    = FontMeasureString (DiscLbl, 1);
-          INTN          SaveW    = FontMeasureString (SaveLbl, 1);
+          for (Idx = 0; Idx < 3; Idx++) {
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Bg     = (Idx == 2) ? COLOR_ACCENT : COLOR_BG_ROW_HOVER;
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL  TxtCol = (Idx == 0 && IsRootForm) ? COLOR_TEXT_DIM : COLOR_TEXT_PRIMARY;
 
-          CanvasFillRect (&mCanvas, QBackX, QBtnY, QBtnW, QBtnH, COLOR_BG_ROW_HOVER);
-          CanvasDrawBorder (&mCanvas, QBackX, QBtnY, QBtnW, QBtnH, 1, COLOR_BORDER);
-          FontDrawString (&mCanvas, QBackX + (QBtnW - BackW) / 2, QBtnY + (QBtnH - FontLineHeight ()) / 2, BackLbl, 1, IsRootForm ? COLOR_TEXT_DIM : COLOR_TEXT_PRIMARY);
-
-          CanvasFillRect (&mCanvas, QDiscX, QBtnY, QBtnW, QBtnH, COLOR_BG_ROW_HOVER);
-          CanvasDrawBorder (&mCanvas, QDiscX, QBtnY, QBtnW, QBtnH, 1, COLOR_BORDER);
-          FontDrawString (&mCanvas, QDiscX + (QBtnW - DiscW) / 2, QBtnY + (QBtnH - FontLineHeight ()) / 2, DiscLbl, 1, COLOR_TEXT_PRIMARY);
-
-          CanvasFillRect (&mCanvas, QSaveX, QBtnY, QBtnW, QBtnH, COLOR_ACCENT);
-          FontDrawString (&mCanvas, QSaveX + (QBtnW - SaveW) / 2, QBtnY + (QBtnH - FontLineHeight ()) / 2, SaveLbl, 1, COLOR_TEXT_PRIMARY);
+            CanvasFillRect (&mCanvas, QBtnX[Idx], QBtnYPos[Idx], QBtnW, QBtnH, Bg);
+            if (Idx != 2) {
+              CanvasDrawBorder (&mCanvas, QBtnX[Idx], QBtnYPos[Idx], QBtnW, QBtnH, 1, COLOR_BORDER);
+            }
+            DrawCenteredClipped (QBtnX[Idx], QBtnYPos[Idx], QBtnW, QBtnH, QLabels[Idx], TxtCol);
+          }
         }
 
         // Footer Keybind Bar
         CanvasFillRect (&mCanvas, 0, (INTN)mCanvas.Height - LAYOUT_FOOTER_H, (INTN)mCanvas.Width, LAYOUT_FOOTER_H, COLOR_BG_FOOTER);
         CanvasFillRect (&mCanvas, 0, (INTN)mCanvas.Height - LAYOUT_FOOTER_H, (INTN)mCanvas.Width, 2, COLOR_BORDER);
-        FontDrawString (
+        DrawStringEllipsis (
           &mCanvas,
           LAYOUT_PADDING,
           (INTN)mCanvas.Height - LAYOUT_FOOTER_H + (LAYOUT_FOOTER_H - FontLineHeight ()) / 2 - 2,
           L"Up/Down: Navigate   Enter/Click: Open/Edit   Bksp/Right-Click: Back   Esc: Discard & Exit   F10: Save & Exit",
+          (INTN)mCanvas.Width - (LAYOUT_PADDING * 2),
           LAYOUT_FONT_SCALE,
           COLOR_TEXT_SECONDARY
           );
@@ -1704,20 +2320,58 @@ GuiRenderForm (
       if ((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) {
         UINTN  NewSel = FindNextSelectable (Items, ItemCount, Selected, -1);
         if (NewSel != Selected) {
+          UINTN  OldSelected = Selected;
+          UINTN  OldScroll   = ScrollOffset;
           Selected = NewSel;
           if (Selected < ScrollOffset) {
             ScrollOffset = Selected;
           }
-          NeedFullRedraw = TRUE;
+          RefreshFormSelection (
+            FormData,
+            Items,
+            ItemCount,
+            OldSelected,
+            Selected,
+            OldScroll,
+            ScrollOffset,
+            MaxVisibleRows,
+            MainX,
+            MainY,
+            MainW,
+            MainH,
+            HelpX,
+            HelpY,
+            HelpW,
+            HelpDividerY
+            );
         }
       } else if ((Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) {
         UINTN  NewSel = FindNextSelectable (Items, ItemCount, Selected, 1);
         if (NewSel != Selected) {
+          UINTN  OldSelected = Selected;
+          UINTN  OldScroll   = ScrollOffset;
           Selected = NewSel;
           if (Selected >= (ScrollOffset + MaxVisibleRows)) {
             ScrollOffset = Selected - MaxVisibleRows + 1;
           }
-          NeedFullRedraw = TRUE;
+          RefreshFormSelection (
+            FormData,
+            Items,
+            ItemCount,
+            OldSelected,
+            Selected,
+            OldScroll,
+            ScrollOffset,
+            MaxVisibleRows,
+            MainX,
+            MainY,
+            MainW,
+            MainH,
+            HelpX,
+            HelpY,
+            HelpW,
+            HelpDividerY
+            );
         }
       } else if (Event.Type == GuiInputPageUp) {
         UINTN  Target = (Selected >= MaxVisibleRows) ? (Selected - MaxVisibleRows) : 0;
@@ -1725,11 +2379,30 @@ GuiRenderForm (
           Target++;
         }
         if ((Target != Selected) && IsStatementSelectable (Items[Target])) {
+          UINTN  OldSelected = Selected;
+          UINTN  OldScroll   = ScrollOffset;
           Selected = Target;
           if (Selected < ScrollOffset) {
             ScrollOffset = Selected;
           }
-          NeedFullRedraw = TRUE;
+          RefreshFormSelection (
+            FormData,
+            Items,
+            ItemCount,
+            OldSelected,
+            Selected,
+            OldScroll,
+            ScrollOffset,
+            MaxVisibleRows,
+            MainX,
+            MainY,
+            MainW,
+            MainH,
+            HelpX,
+            HelpY,
+            HelpW,
+            HelpDividerY
+            );
         }
       } else if (Event.Type == GuiInputPageDown) {
         UINTN  Target = ((Selected + MaxVisibleRows) < ItemCount) ? (Selected + MaxVisibleRows) : (ItemCount > 0 ? ItemCount - 1 : 0);
@@ -1737,11 +2410,30 @@ GuiRenderForm (
           Target--;
         }
         if ((Target != Selected) && IsStatementSelectable (Items[Target])) {
+          UINTN  OldSelected = Selected;
+          UINTN  OldScroll   = ScrollOffset;
           Selected = Target;
           if (Selected >= (ScrollOffset + MaxVisibleRows)) {
             ScrollOffset = Selected - MaxVisibleRows + 1;
           }
-          NeedFullRedraw = TRUE;
+          RefreshFormSelection (
+            FormData,
+            Items,
+            ItemCount,
+            OldSelected,
+            Selected,
+            OldScroll,
+            ScrollOffset,
+            MaxVisibleRows,
+            MainX,
+            MainY,
+            MainW,
+            MainH,
+            HelpX,
+            HelpY,
+            HelpW,
+            HelpDividerY
+            );
         }
       } else if (Event.Type == GuiInputMouseMove) {
         UINTN  NewSel = Selected;
@@ -1756,44 +2448,71 @@ GuiRenderForm (
         }
 
         if (NewSel != Selected) {
-          Selected       = NewSel;
-          NeedFullRedraw = TRUE;
+          UINTN  OldSelected = Selected;
+          Selected = NewSel;
+          RefreshFormSelection (
+            FormData,
+            Items,
+            ItemCount,
+            OldSelected,
+            Selected,
+            ScrollOffset,
+            ScrollOffset,
+            MaxVisibleRows,
+            MainX,
+            MainY,
+            MainW,
+            MainH,
+            HelpX,
+            HelpY,
+            HelpW,
+            HelpDividerY
+            );
         } else {
           CanvasDrawCursorFast (&mCanvas, Event.MouseX, Event.MouseY);
         }
       } else if ((Event.Type == GuiInputEnter) || (Event.Type == GuiInputMouseClick)) {
         if (Event.Type == GuiInputMouseClick) {
+          BOOLEAN  QuickHandled = FALSE;
+
           // Check Right-Panel Quick Action Buttons first
-          if ((Event.MouseY >= QBtnY) && (Event.MouseY < (QBtnY + QBtnH))) {
-            if (!IsRootForm && (Event.MouseX >= QBackX) && (Event.MouseX < (QBackX + QBtnW))) {
-              if (FormTitle != NULL) {
-                FreePool (FormTitle);
-              }
-              UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
-              return EFI_SUCCESS;
-            }
-            if ((Event.MouseX >= QDiscX) && (Event.MouseX < (QDiscX + QBtnW))) {
-              if (ConfirmDiscardAndExit ()) {
-                if (FormTitle != NULL) {
-                  FreePool (FormTitle);
+          for (Idx = 0; Idx < 3; Idx++) {
+            if ((Event.MouseX >= QBtnX[Idx]) && (Event.MouseX < (QBtnX[Idx] + QBtnW)) &&
+                (Event.MouseY >= QBtnYPos[Idx]) && (Event.MouseY < (QBtnYPos[Idx] + QBtnH)))
+            {
+              QuickHandled = TRUE;
+              if (Idx == 0) {
+                if (!IsRootForm) {
+                  if (FormTitle != NULL) {
+                    FreePool (FormTitle);
+                  }
+                  UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
+                  return EFI_SUCCESS;
                 }
-                UserInputData->Action = BROWSER_ACTION_EXIT;
-                return EFI_SUCCESS;
-              }
-              NeedFullRedraw = TRUE;
-              continue;
-            }
-            if ((Event.MouseX >= QSaveX) && (Event.MouseX < (QSaveX + QBtnW))) {
-              if (ConfirmSaveAndExit ()) {
-                if (FormTitle != NULL) {
-                  FreePool (FormTitle);
+              } else if (Idx == 1) {
+                if (ConfirmDiscardAndExit ()) {
+                  if (FormTitle != NULL) {
+                    FreePool (FormTitle);
+                  }
+                  UserInputData->Action = BROWSER_ACTION_EXIT;
+                  return EFI_SUCCESS;
                 }
-                UserInputData->Action = BROWSER_ACTION_SUBMIT | BROWSER_ACTION_EXIT;
-                return EFI_SUCCESS;
+                NeedFullRedraw = TRUE;
+              } else {
+                if (ConfirmSaveAndExit ()) {
+                  if (FormTitle != NULL) {
+                    FreePool (FormTitle);
+                  }
+                  UserInputData->Action = BROWSER_ACTION_SUBMIT | BROWSER_ACTION_EXIT;
+                  return EFI_SUCCESS;
+                }
+                NeedFullRedraw = TRUE;
               }
-              NeedFullRedraw = TRUE;
-              continue;
+              break;
             }
+          }
+          if (QuickHandled) {
+            continue;
           }
 
           if ((Event.MouseX < MainX) || (Event.MouseX >= (MainX + MainW)) ||
@@ -1808,7 +2527,28 @@ GuiRenderForm (
             if (((ScrollOffset + ClickRow) >= ItemCount) || !IsStatementSelectable (Items[ScrollOffset + ClickRow])) {
               continue;
             }
-            Selected = ScrollOffset + ClickRow;
+            if ((ScrollOffset + ClickRow) != Selected) {
+              UINTN  OldSelected = Selected;
+              Selected = ScrollOffset + ClickRow;
+              RefreshFormSelection (
+                FormData,
+                Items,
+                ItemCount,
+                OldSelected,
+                Selected,
+                ScrollOffset,
+                ScrollOffset,
+                MaxVisibleRows,
+                MainX,
+                MainY,
+                MainW,
+                MainH,
+                HelpX,
+                HelpY,
+                HelpW,
+                HelpDividerY
+                );
+            }
           }
         }
 
@@ -1975,7 +2715,7 @@ GuiCreatePopup (
     return EFI_SUCCESS;
   }
 
-  MsgStr = (Message != 0) ? HiiGetString (HiiHandle, Message, NULL) : NULL;
+  MsgStr = ((Message != 0) && (HiiHandle != NULL)) ? HiiGetString (HiiHandle, Message, NULL) : NULL;
 
   if (PopupType == EfiHiiPopupTypeOk) {
     RunChoiceModal (L"NOTICE", MsgStr, OkBtns, 1, 0, 0);

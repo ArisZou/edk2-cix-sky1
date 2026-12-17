@@ -81,6 +81,16 @@ CanvasResetCursor (
   );
 
 VOID
+CanvasRestoreCursor (
+  IN OUT GUI_CANVAS  *Canvas
+  );
+
+VOID
+CanvasClearCursor (
+  IN OUT GUI_CANVAS  *Canvas
+  );
+
+VOID
 CanvasDrawCursor (
   IN OUT GUI_CANVAS  *Canvas,
   IN     INTN        X,
@@ -96,6 +106,11 @@ CanvasDrawCursorFast (
 
 EFI_STATUS
 CanvasPresent (
+  IN GUI_CANVAS  *Canvas
+  );
+
+EFI_STATUS
+CanvasPresentCursor (
   IN GUI_CANVAS  *Canvas
   );
 

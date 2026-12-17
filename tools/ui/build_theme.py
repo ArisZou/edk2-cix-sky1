@@ -19,6 +19,14 @@ FONT_FALLBACKS = [
 ]
 
 
+def write_if_changed(path: Path, text: str) -> None:
+    if path.is_file() and path.read_text() == text:
+        return
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
 def hex_to_rgb(h: str):
     h = h.lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
@@ -61,7 +69,7 @@ def generate_theme_h(cfg):
         "#endif",
         "",
     ]
-    (OUT_DIR / "Theme.h").write_text("\n".join(lines))
+    write_if_changed(OUT_DIR / "Theme.h", "\n".join(lines))
 
 
 def generate_font_atlas(cfg):
@@ -147,7 +155,7 @@ def generate_font_atlas(cfg):
         "#endif",
         "",
     ]
-    (OUT_DIR / "FontAtlas.h").write_text("\n".join(lines))
+    write_if_changed(OUT_DIR / "FontAtlas.h", "\n".join(lines))
 
 
 def main():

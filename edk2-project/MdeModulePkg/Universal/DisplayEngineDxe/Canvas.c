@@ -25,21 +25,49 @@ CanvasInit (
   )
 {
   EFI_STATUS  Status;
+  UINTN       PixelCount;
+
+  if (Canvas == NULL) {
+    return EFI_INVALID_PARAMETER;
+  }
 
   ZeroMem (Canvas, sizeof (GUI_CANVAS));
   Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Canvas->Gop);
-  if (EFI_ERROR (Status) || (Canvas->Gop == NULL) || (Canvas->Gop->Mode == NULL)) {
+  if (EFI_ERROR (Status) || (Canvas->Gop == NULL) ||
+      (Canvas->Gop->Mode == NULL) || (Canvas->Gop->Mode->Info == NULL))
+  {
     return EFI_UNSUPPORTED;
   }
 
-  Canvas->Width      = Canvas->Gop->Mode->Info->HorizontalResolution;
-  Canvas->Height     = Canvas->Gop->Mode->Info->VerticalResolution;
-  Canvas->BackBuffer = AllocateZeroPool (Canvas->Width * Canvas->Height * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  Canvas->Width  = Canvas->Gop->Mode->Info->HorizontalResolution;
+  Canvas->Height = Canvas->Gop->Mode->Info->VerticalResolution;
+  if ((Canvas->Width == 0) || (Canvas->Height == 0)) {
+    Canvas->Gop = NULL;
+    return EFI_UNSUPPORTED;
+  }
+
+  if (Canvas->Width > MAX_UINTN / Canvas->Height) {
+    Canvas->Gop = NULL;
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  PixelCount = Canvas->Width * Canvas->Height;
+  if (PixelCount > MAX_UINTN / sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)) {
+    Canvas->Gop = NULL;
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  Canvas->BackBuffer = AllocateZeroPool (PixelCount * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
   if (Canvas->BackBuffer == NULL) {
+    Canvas->Gop    = NULL;
+    Canvas->Width  = 0;
+    Canvas->Height = 0;
     return EFI_OUT_OF_RESOURCES;
   }
 
   mCursorHasSaved = FALSE;
+  mSavedBoxX      = 0;
+  mSavedBoxY      = 0;
   return EFI_SUCCESS;
 }
 
@@ -48,12 +76,21 @@ CanvasFree (
   IN OUT GUI_CANVAS  *Canvas
   )
 {
+  if (Canvas == NULL) {
+    return;
+  }
+
   if (Canvas->BackBuffer != NULL) {
     FreePool (Canvas->BackBuffer);
     Canvas->BackBuffer = NULL;
   }
 
+  Canvas->Gop    = NULL;
+  Canvas->Width  = 0;
+  Canvas->Height = 0;
   mCursorHasSaved = FALSE;
+  mSavedBoxX      = 0;
+  mSavedBoxY      = 0;
 }
 
 VOID
@@ -62,6 +99,10 @@ CanvasClear (
   IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
   )
 {
+  if ((Canvas == NULL) || (Canvas->BackBuffer == NULL)) {
+    return;
+  }
+
   mCursorHasSaved = FALSE;
   CanvasFillRect (Canvas, 0, 0, (INTN)Canvas->Width, (INTN)Canvas->Height, Color);
 }
@@ -78,7 +119,7 @@ CanvasFillRect (
 {
   INTN  X0, Y0, X1, Y1, Row, Col;
 
-  if ((Canvas->BackBuffer == NULL) || (W <= 0) || (H <= 0)) {
+  if ((Canvas == NULL) || (Canvas->BackBuffer == NULL) || (W <= 0) || (H <= 0)) {
     return;
   }
 
@@ -109,7 +150,7 @@ CanvasFillRectAlpha (
   INTN   X0, Y0, X1, Y1, Row, Col;
   UINTN  InvAlpha = 255 - Alpha;
 
-  if ((Canvas->BackBuffer == NULL) || (W <= 0) || (H <= 0)) {
+  if ((Canvas == NULL) || (Canvas->BackBuffer == NULL) || (W <= 0) || (H <= 0)) {
     return;
   }
 
@@ -185,7 +226,7 @@ SaveCursorBox (
   INTN  Row;
   INTN  Col;
 
-  if (Canvas->BackBuffer == NULL) {
+  if ((Canvas == NULL) || (Canvas->BackBuffer == NULL)) {
     return;
   }
 
@@ -213,7 +254,7 @@ RestoreCursorBox (
   INTN  Row;
   INTN  Col;
 
-  if (!mCursorHasSaved || (Canvas->BackBuffer == NULL)) {
+  if (!mCursorHasSaved || (Canvas == NULL) || (Canvas->BackBuffer == NULL)) {
     return;
   }
 
@@ -243,6 +284,32 @@ CanvasResetCursor (
 }
 
 VOID
+CanvasRestoreCursor (
+  IN OUT GUI_CANVAS  *Canvas
+  )
+{
+  RestoreCursorBox (Canvas);
+}
+
+VOID
+CanvasClearCursor (
+  IN OUT GUI_CANVAS  *Canvas
+  )
+{
+  INTN  OldBoxX;
+  INTN  OldBoxY;
+
+  if ((Canvas == NULL) || !mCursorHasSaved) {
+    return;
+  }
+
+  OldBoxX = mSavedBoxX;
+  OldBoxY = mSavedBoxY;
+  RestoreCursorBox (Canvas);
+  CanvasPresentRect (Canvas, OldBoxX, OldBoxY, CURSOR_BOX_W, CURSOR_BOX_H);
+}
+
+VOID
 CanvasDrawCursor (
   IN OUT GUI_CANVAS  *Canvas,
   IN     INTN        X,
@@ -250,6 +317,14 @@ CanvasDrawCursor (
   )
 {
   INTN  Row;
+
+  if ((Canvas == NULL) || (Canvas->BackBuffer == NULL)) {
+    return;
+  }
+
+  if (mCursorHasSaved) {
+    RestoreCursorBox (Canvas);
+  }
 
   SaveCursorBox (Canvas, X - CURSOR_BOX_X_PAD, Y - 1);
   for (Row = 0; Row < 16; Row++) {
@@ -311,22 +386,25 @@ CanvasPresent (
   IN GUI_CANVAS  *Canvas
   )
 {
-  if ((Canvas->Gop == NULL) || (Canvas->BackBuffer == NULL)) {
+  if ((Canvas == NULL) || (Canvas->Gop == NULL) || (Canvas->BackBuffer == NULL) ||
+      (Canvas->Width == 0) || (Canvas->Height == 0))
+  {
     return EFI_NOT_READY;
   }
 
-  return Canvas->Gop->Blt (
-                        Canvas->Gop,
-                        Canvas->BackBuffer,
-                        EfiBltBufferToVideo,
-                        0,
-                        0,
-                        0,
-                        0,
-                        Canvas->Width,
-                        Canvas->Height,
-                        0
-                        );
+  return CanvasPresentRect (Canvas, 0, 0, (INTN)Canvas->Width, (INTN)Canvas->Height);
+}
+
+EFI_STATUS
+CanvasPresentCursor (
+  IN GUI_CANVAS  *Canvas
+  )
+{
+  if ((Canvas == NULL) || !mCursorHasSaved) {
+    return EFI_NOT_READY;
+  }
+
+  return CanvasPresentRect (Canvas, mSavedBoxX, mSavedBoxY, CURSOR_BOX_W, CURSOR_BOX_H);
 }
 
 EFI_STATUS
@@ -342,17 +420,33 @@ CanvasPresentRect (
   INTN   Y0;
   INTN   X1;
   INTN   Y1;
+  INTN   LimitW;
+  INTN   LimitH;
   UINTN  PresentWidth;
   UINTN  PresentHeight;
 
-  if ((Canvas->Gop == NULL) || (Canvas->BackBuffer == NULL)) {
+  if ((Canvas == NULL) || (Canvas->Gop == NULL) || (Canvas->BackBuffer == NULL) ||
+      (Canvas->Gop->Mode == NULL) || (Canvas->Gop->Mode->Info == NULL))
+  {
     return EFI_NOT_READY;
+  }
+
+  LimitW = (INTN)Canvas->Width;
+  LimitH = (INTN)Canvas->Height;
+  if ((INTN)Canvas->Gop->Mode->Info->HorizontalResolution < LimitW) {
+    LimitW = (INTN)Canvas->Gop->Mode->Info->HorizontalResolution;
+  }
+  if ((INTN)Canvas->Gop->Mode->Info->VerticalResolution < LimitH) {
+    LimitH = (INTN)Canvas->Gop->Mode->Info->VerticalResolution;
+  }
+  if ((LimitW <= 0) || (LimitH <= 0)) {
+    return EFI_SUCCESS;
   }
 
   X0 = (X < 0) ? 0 : X;
   Y0 = (Y < 0) ? 0 : Y;
-  X1 = ((X + W) > (INTN)Canvas->Width)  ? (INTN)Canvas->Width  : (X + W);
-  Y1 = ((Y + H) > (INTN)Canvas->Height) ? (INTN)Canvas->Height : (Y + H);
+  X1 = ((X + W) > LimitW) ? LimitW : (X + W);
+  Y1 = ((Y + H) > LimitH) ? LimitH : (Y + H);
 
   if ((X1 <= X0) || (Y1 <= Y0)) {
     return EFI_SUCCESS;
