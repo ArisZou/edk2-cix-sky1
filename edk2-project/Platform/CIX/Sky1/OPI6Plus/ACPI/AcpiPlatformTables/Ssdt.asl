@@ -576,8 +576,10 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 CR = Local0
                 AR = (Arg0 & 0x03FF)
                 Local3 = Zero
-                While ((Arg1 != Zero))
+                Local2 = 0x000F4240
+                While (((Arg1 != Zero) && Local2))
                 {
+                    Local2--
                     Local0 = ISR /* \_SB_.EC0_.ISR_ */
                     ISR = Local0
                     If ((Local0 & 0x08))
@@ -642,6 +644,11 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                         Arg1 -= One
                         Local5 -= One
                     }
+                }
+
+                If ((Arg1 != Zero))
+                {
+                    Return (0x02)
                 }
 
                 Return (Zero)
@@ -783,12 +790,20 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
             {
                 Local0 = CR /* \_SB_.EC0_.CR__ */
                 CR = (Local0 | 0x40)
-                While ((CR & 0x40)){}
+                Local0 = 0x000F4240
+                While (((CR & 0x40) && Local0))
+                {
+                    Local0--
+                }
             }
 
             Method (TRAS, 4, Serialized)
             {
-                Acquire (ECMX, 0xFFFF)
+                If (Acquire (ECMX, 0x03E8))
+                {
+                    Return (One)
+                }
+
                 If (\_SB.AMTX (\_SB.I2C6.MXID, 0x1A))
                 {
                     Release (ECMX)
@@ -829,6 +844,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                     Return (One)
                 }
 
+                STOP ()
                 \_SB.RMTX (\_SB.I2C6.MXID, 0x1A)
                 Release (ECMX)
                 CreateByteField (Arg2, One, LENG)
