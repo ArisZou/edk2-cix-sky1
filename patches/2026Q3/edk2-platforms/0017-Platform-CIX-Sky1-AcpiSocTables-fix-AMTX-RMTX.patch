@@ -1,0 +1,30 @@
+diff --git a/Platform/CIX/Sky1/Drivers/AcpiSocTables/Dsdt-Misc.asl b/Platform/CIX/Sky1/Drivers/AcpiSocTables/Dsdt-Misc.asl
+index ef74d4ce..fad4cdfe 100644
+--- a/Platform/CIX/Sky1/Drivers/AcpiSocTables/Dsdt-Misc.asl
++++ b/Platform/CIX/Sky1/Drivers/AcpiSocTables/Dsdt-Misc.asl
+@@ -130,7 +130,7 @@ Method(AMTX,2, Serialized) {
+     }
+     Local0--
+   }
+-  if (Local0 == 0){
++  if (GMTX(Arg0) != Arg1){
+     Return(HW_MUTEX_FAIL)
+   }
+   Return(HW_MUTEX_SUCCESS)
+@@ -157,14 +157,14 @@ Method(RMTX,2, Serialized) {
+   }
+   Local0 = HW_MUTEX_MAX_TIMEOUT_RETRY
+   While((GMTX(Arg0) == Arg1) && Local0){
+-    SMTX(Arg0,Arg1)
++    SMTX(Arg0,0)
+     Local2 = HW_MUTEX_DELAY_COUNT
+     While(Local2){
+       Local2--
+     }
+     Local0--
+   }
+-  if (Local0 == 0){
++  if (GMTX(Arg0) == Arg1){
+     Return(HW_MUTEX_FAIL)
+   }
+   Return(HW_MUTEX_SUCCESS)

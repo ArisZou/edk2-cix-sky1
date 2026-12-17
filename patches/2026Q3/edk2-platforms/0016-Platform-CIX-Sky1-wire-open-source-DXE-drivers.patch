@@ -25,7 +25,7 @@ index c4c7c18..04d559d 100644
  !endif
  !if $(PCIE_HOST_ENABLE) == TRUE
 -  Silicon/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
-+  Platform/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
++  Silicon/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
  !endif
  !if $(SECURE_BOOT_ENABLE) == TRUE
    MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {
@@ -127,7 +127,7 @@ index c3fe7cb..23c4b98 100644
  !endif
  !if $(PCIE_HOST_ENABLE) == TRUE
 -  INF Silicon/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
-+  INF Platform/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
++  INF Silicon/CIX/Sky1/Drivers/PcieInitDxe/PcieInitDxe.inf
  !endif
  !if $(SECURE_BOOT_ENABLE) == TRUE
  !include ArmPlatformPkg/SecureBootDefaultKeys.fdf.inc
