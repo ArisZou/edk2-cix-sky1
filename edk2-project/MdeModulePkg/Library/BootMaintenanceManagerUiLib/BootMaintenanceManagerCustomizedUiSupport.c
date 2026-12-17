@@ -172,14 +172,68 @@ BmmCreateBootOrderMenu (
   IN VOID            *StartOpCodeHandle
   )
 {
-  HiiCreateGotoOpCode (
-    StartOpCodeHandle,
-    FORM_BOOT_CHG_ID,
-    STRING_TOKEN (STR_BOOT_ORDER_TITLE),
-    STRING_TOKEN (STR_BOOT_ORDER_HELP),
-    EFI_IFR_FLAG_CALLBACK,
-    FORM_BOOT_CHG_ID
+  BM_MENU_ENTRY    *NewMenuEntry;
+  VOID             *OptionsOpCodeHandle;
+  UINT32           *OptionOrder;
+  UINT16           Index;
+  UINT16           OptionIndex;
+  BOOLEAN          BootOptionFound;
+
+  if (BootOptionMenu.MenuNumber == 0) {
+    return;
+  }
+
+  if (CompareMem (
+        mBmmCallbackInfo->BmmFakeNvData.BootOptionOrder,
+        mBmmCallbackInfo->BmmOldFakeNVData.BootOptionOrder,
+        sizeof (mBmmCallbackInfo->BmmFakeNvData.BootOptionOrder)
+        ) == 0)
+  {
+    GetBootOrder (mBmmCallbackInfo);
+  }
+
+  OptionOrder = mBmmCallbackInfo->BmmFakeNvData.BootOptionOrder;
+  OptionsOpCodeHandle = HiiAllocateOpCodeHandle ();
+  ASSERT (OptionsOpCodeHandle != NULL);
+
+  NewMenuEntry = NULL;
+  for (OptionIndex = 0; (OptionOrder[OptionIndex] != 0 && OptionIndex < MAX_MENU_NUMBER); OptionIndex++) {
+    BootOptionFound = FALSE;
+    for (Index = 0; Index < BootOptionMenu.MenuNumber; Index++) {
+      NewMenuEntry = BOpt_GetMenuEntry (&BootOptionMenu, Index);
+      if ((UINT32)(NewMenuEntry->OptionNumber + 1) == OptionOrder[OptionIndex]) {
+        BootOptionFound = TRUE;
+        break;
+      }
+    }
+
+    if (BootOptionFound) {
+      HiiCreateOneOfOptionOpCode (
+        OptionsOpCodeHandle,
+        NewMenuEntry->DisplayStringToken,
+        0,
+        EFI_IFR_TYPE_NUM_SIZE_32,
+        OptionOrder[OptionIndex]
+        );
+    }
+  }
+
+  HiiCreateOrderedListOpCode (
+    StartOpCodeHandle,                       // Container for dynamic created opcodes
+    (EFI_QUESTION_ID)BOOT_OPTION_ORDER_QUESTION_ID, // Question ID
+    VARSTORE_ID_BOOT_MAINT,                  // VarStore ID
+    BOOT_OPTION_ORDER_VAR_OFFSET,            // Offset in Buffer Storage
+    STRING_TOKEN (STR_BOOT_ORDER_TITLE),     // Question prompt text
+    STRING_TOKEN (STR_BOOT_ORDER_HELP),      // Question help text
+    0,                                       // Question flag
+    0,                                       // Ordered list flag
+    EFI_IFR_TYPE_NUM_SIZE_32,                // Data type of Question value
+    100,                                     // Maximum container
+    OptionsOpCodeHandle,                     // Option Opcode list
+    NULL                                     // Default Opcode is NULL
     );
+
+  HiiFreeOpCodeHandle (OptionsOpCodeHandle);
 }
 
 /**

@@ -88,27 +88,37 @@ def generate_font_atlas(cfg):
     ascent, descent = font.getmetrics()
     line_height = ascent + descent
 
+    # ASCII printable range plus the Latin-1 Supplement (U+00A0-U+00FF),
+    # which covers all accented characters needed by en/fr/de/es/it/pt.
+    # Keep both ranges in one atlas and map them with the same ascender-top
+    # baseline so accented glyphs match the ASCII glyph size and baseline.
+    ranges = [(32, 126), (0xA0, 0xFF)]
     glyphs = []
     bitmap = bytearray()
+    labels = []
 
-    for code in range(32, 127):
-        ch = chr(code)
-        adv = max(1, int(round(font.getlength(ch))))
-        bbox = font.getbbox(ch)
-        if bbox is None:
-            glyphs.append((0, 0, 0, 0, adv, len(bitmap)))
-            continue
-        x0, y0, x1, y1 = bbox
-        gw, gh = max(0, x1 - x0), max(0, y1 - y0)
-        if gw == 0 or gh == 0:
-            glyphs.append((0, 0, 0, 0, adv, len(bitmap)))
-            continue
-        img = Image.new("L", (gw, gh), 0)
-        draw = ImageDraw.Draw(img)
-        draw.text((-x0, -y0), ch, font=font, fill=255)
-        offset = len(bitmap)
-        bitmap.extend(img.tobytes())
-        glyphs.append((gw, gh, x0, y0, adv, offset))
+    for first, last in ranges:
+        for code in range(first, last + 1):
+            ch = chr(code)
+            adv = max(1, int(round(font.getlength(ch))))
+            bbox = font.getbbox(ch)
+            if bbox is None:
+                glyphs.append((0, 0, 0, 0, adv, len(bitmap)))
+                labels.append(ch)
+                continue
+            x0, y0, x1, y1 = bbox
+            gw, gh = max(0, x1 - x0), max(0, y1 - y0)
+            if gw == 0 or gh == 0:
+                glyphs.append((0, 0, 0, 0, adv, len(bitmap)))
+                labels.append(ch)
+                continue
+            img = Image.new("L", (gw, gh), 0)
+            draw = ImageDraw.Draw(img)
+            draw.text((-x0, -y0), ch, font=font, fill=255)
+            offset = len(bitmap)
+            bitmap.extend(img.tobytes())
+            glyphs.append((gw, gh, x0, y0, adv, offset))
+            labels.append(ch)
 
     lines = [
         "/** @file",
@@ -120,10 +130,14 @@ def generate_font_atlas(cfg):
         "",
         "#include <Uefi.h>",
         "",
-        f"#define GUI_FONT_LINE_HEIGHT  {line_height}",
-        f"#define GUI_FONT_ASCENT       {ascent}",
-        "#define GUI_FONT_FIRST_CHAR   32",
-        "#define GUI_FONT_LAST_CHAR    126",
+        f"#define GUI_FONT_LINE_HEIGHT        {line_height}",
+        f"#define GUI_FONT_ASCENT             {ascent}",
+        "#define GUI_FONT_FIRST_CHAR         32",
+        "#define GUI_FONT_LAST_CHAR          126",
+        "#define GUI_FONT_LATIN1_FIRST_CHAR  160",
+        "#define GUI_FONT_LATIN1_LAST_CHAR   255",
+        f"#define GUI_FONT_ASCII_COUNT        {126 - 32 + 1}",
+        f"#define GUI_FONT_GLYPH_COUNT        {len(glyphs)}",
         "",
         "typedef struct {",
         "  UINT8   Width;",
@@ -134,10 +148,10 @@ def generate_font_atlas(cfg):
         "  UINT32  DataOffset;",
         "} GUI_FONT_GLYPH;",
         "",
-        "STATIC CONST GUI_FONT_GLYPH  mFontGlyphs[95] = {",
+        f"STATIC CONST GUI_FONT_GLYPH  mFontGlyphs[{len(glyphs)}] = {{",
     ]
-    for idx, (w, h, xo, yo, adv, off) in enumerate(glyphs):
-        ch_lbl = repr(chr(32 + idx)).replace("*/", "* /")
+    for (w, h, xo, yo, adv, off), ch in zip(glyphs, labels):
+        ch_lbl = repr(ch).replace("*/", "* /")
         lines.append(f"  {{ {w:3d}, {h:3d}, {xo:4d}, {yo:4d}, {adv:3d}, {off:6d} }}, // {ch_lbl}")
     lines += [
         "};",

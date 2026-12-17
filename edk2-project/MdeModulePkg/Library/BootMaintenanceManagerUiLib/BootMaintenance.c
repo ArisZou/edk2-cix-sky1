@@ -1182,10 +1182,16 @@ BootMaintCallback (
         // 2. Re-scan the BootOption menus (including the legacy boot option).
         //
         EfiBootManagerRefreshAllBootOption ();
-        BOpt_GetBootOptions (Private);
-        CustomizeMenus ();
         mFirstEnterBMMForm = TRUE;
       }
+
+      //
+      // Refresh the boot option menu and rebuild the main page so the
+      // embedded Boot Order ordered list always matches the current boot
+      // entries (for example after adding or deleting an option).
+      //
+      BOpt_GetBootOptions (Private);
+      CustomizeMenus ();
     }
   }
 

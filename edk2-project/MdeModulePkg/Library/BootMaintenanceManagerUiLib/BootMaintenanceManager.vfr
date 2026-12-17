@@ -63,11 +63,6 @@ formset
             flags = INTERACTIVE,
             key = FORM_BOOT_DEL_ID;
 
-       goto FORM_BOOT_CHG_ID,
-            prompt = STRING_TOKEN(STR_FORM_BOOT_CHG_TITLE),
-            help = STRING_TOKEN(STR_FORM_BOOT_IMMEDIATE_HELP),
-            flags = INTERACTIVE,
-            key = FORM_BOOT_CHG_ID;
   endform;
 
   form formid = FORM_DRIVER_SETUP_ID,
@@ -146,14 +141,6 @@ formset
 
        label FORM_BOOT_DEL_ID;
        label LABEL_END;
-  endform;
-
-  form formid = FORM_BOOT_CHG_ID,
-       title = STRING_TOKEN(STR_FORM_BOOT_CHG_TITLE);
-
-       label FORM_BOOT_CHG_ID;
-       label LABEL_END;
-
   endform;
 
   form formid = FORM_DRV_ADD_ID,

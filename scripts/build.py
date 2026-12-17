@@ -100,17 +100,19 @@ def edk2_build(cfg, target, version, date, commit, jobs, log_path):
         "EDK2_NON_OSI_COMMIT_HASH": git("rev-parse", "--short=12", "HEAD", cwd=ROOT / "edk2-non-osi"),
     }
     defines.update({k: str(v) for k, v in (cfg.get("defines") or {}).items()})
-    run_edk2_build(env, cfg["board"], cfg["dsc"], target, defines, jobs, log_path)
+    run_edk2_build(env, cfg["board"], cfg["dsc"], target, defines, jobs, log_path, cfg.get("pcds"))
     fd = ROOT / "Build" / cfg["build_dir"] / f"{target}_GCC5/FV/SKY1_BL33_UEFI.fd"
     if not fd.exists():
         die(f"{fd} was not produced")
     return fd
 
 
-def run_edk2_build(env, what, dsc, target, defines, jobs, log_path):
+def run_edk2_build(env, what, dsc, target, defines, jobs, log_path, pcds=None):
     args = ["build", "-a", "AARCH64", "-t", "GCC5", "-b", target, "-p", dsc, "-n", str(jobs)]
     for k, v in defines.items():
         args += ["-D", f"{k}={v}"]
+    for k, v in (pcds or {}).items():
+        args += ["--pcd", f"{k}={v}"]
     script = f'source edk2/edksetup.sh --reconfig >/dev/null && exec {" ".join(map(shell_quote, args))}'
     log(f"{what}: building {dsc} ({target})")
     with open(log_path, "w") as lf:

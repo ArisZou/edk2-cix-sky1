@@ -108,7 +108,8 @@ docker run --rm \
     --pcd gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution=1920 \
     --pcd gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution=1080 \
     --pcd gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoHorizontalResolution=1920 \
-    --pcd gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution=1080
+    --pcd gEfiMdeModulePkgTokenSpaceGuid.PcdSetupVideoVerticalResolution=1080 \
+    --pcd gEfiMdePkgTokenSpaceGuid.PcdUefiVariableDefaultPlatformLangCodes="en-US;fr-FR;de-DE;es-ES;it-IT;pt-PT"
 
 # 4. Prepare 64 MiB pflash images (code + persistent vars)
 FD="$ROOT/Build/ArmVirtQemu-AARCH64/RELEASE_GCC5/FV/QEMU_EFI.fd"
@@ -169,6 +170,11 @@ display_available() {
 if [[ -z "${QEMU_DISPLAY:-}" ]]; then
   if display_available; then
     QEMU_DISPLAY="gtk,zoom-to-fit=on"
+    # When an explicit X display is used (for example Xvfb on :99), make GTK
+    # connect to it instead of silently preferring an inherited Wayland session.
+    if [[ -n "${DISPLAY:-}" ]]; then
+      export GDK_BACKEND=x11
+    fi
   else
     QEMU_DISPLAY="none"
     echo ">>> No usable display (${DISPLAY:-unset}); running QEMU headless (-display none) <<<" >&2

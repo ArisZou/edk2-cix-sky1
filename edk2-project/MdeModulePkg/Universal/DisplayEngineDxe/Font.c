@@ -34,13 +34,33 @@ FontLineHeight (
 }
 
 STATIC
+CONST GUI_FONT_GLYPH *
+FontGetAtlasGlyph (
+  IN CHAR16  Ch
+  )
+{
+  if ((Ch >= GUI_FONT_FIRST_CHAR) && (Ch <= GUI_FONT_LAST_CHAR)) {
+    return &mFontGlyphs[Ch - GUI_FONT_FIRST_CHAR];
+  }
+
+  if ((Ch >= GUI_FONT_LATIN1_FIRST_CHAR) && (Ch <= GUI_FONT_LATIN1_LAST_CHAR)) {
+    return &mFontGlyphs[GUI_FONT_ASCII_COUNT + (Ch - GUI_FONT_LATIN1_FIRST_CHAR)];
+  }
+
+  return NULL;
+}
+
+STATIC
 INTN
 FontCharAdvance (
   IN CHAR16  Ch
   )
 {
-  if ((Ch >= GUI_FONT_FIRST_CHAR) && (Ch <= GUI_FONT_LAST_CHAR)) {
-    return (INTN)mFontGlyphs[Ch - GUI_FONT_FIRST_CHAR].Advance;
+  CONST GUI_FONT_GLYPH  *Glyph;
+
+  Glyph = FontGetAtlasGlyph (Ch);
+  if (Glyph != NULL) {
+    return (INTN)Glyph->Advance;
   }
 
   return 12;
@@ -89,8 +109,8 @@ FontDrawChar (
   UINTN                 Baseline;
   INTN                  Advance;
 
-  if ((Ch >= GUI_FONT_FIRST_CHAR) && (Ch <= GUI_FONT_LAST_CHAR)) {
-    Glyph = &mFontGlyphs[Ch - GUI_FONT_FIRST_CHAR];
+  Glyph = FontGetAtlasGlyph (Ch);
+  if (Glyph != NULL) {
     if ((Canvas->BackBuffer != NULL) && (Glyph->Width > 0) && (Glyph->Height > 0)) {
       for (Row = 0; Row < Glyph->Height; Row++) {
         INTN  Py = Y + (INTN)Row + (INTN)Glyph->YOffset;
@@ -131,11 +151,14 @@ FontDrawChar (
 
   Advance = (INTN)Blt->Width;
   if (Blt->Image.Bitmap != NULL) {
+    INTN  GlyphY;
+
+    GlyphY = Y + (INTN)GUI_FONT_ASCENT - (INTN)Blt->Height + (INTN)Baseline;
     for (Row = 0; Row < Blt->Height; Row++) {
       for (Col = 0; Col < Blt->Width; Col++) {
         EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Px = Blt->Image.Bitmap[Row * Blt->Width + Col];
         if ((Px.Red != 0) || (Px.Green != 0) || (Px.Blue != 0)) {
-          CanvasFillRect (Canvas, X + (INTN)Col, Y + (INTN)Row + 4, 1, 1, Color);
+          CanvasFillRect (Canvas, X + (INTN)Col, GlyphY + (INTN)Row, 1, 1, Color);
         }
       }
     }
