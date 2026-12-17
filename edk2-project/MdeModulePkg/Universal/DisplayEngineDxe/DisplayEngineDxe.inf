@@ -54,6 +54,15 @@
   gEfiAbsolutePointerProtocolGuid       ## SOMETIMES_CONSUMES
   gEfiHiiFontProtocolGuid               ## CONSUMES
   gEfiUsbIoProtocolGuid                 ## SOMETIMES_CONSUMES
+  gEfiSimpleFileSystemProtocolGuid      ## SOMETIMES_CONSUMES
+  gEfiBlockIoProtocolGuid               ## SOMETIMES_CONSUMES
+  gEfiDevicePathProtocolGuid            ## SOMETIMES_CONSUMES
+  gEfiSmbiosProtocolGuid                ## SOMETIMES_CONSUMES
+  gEfiSimpleNetworkProtocolGuid         ## SOMETIMES_CONSUMES
+  gEfiNvmExpressPassThruProtocolGuid    ## SOMETIMES_CONSUMES
+
+[Guids]
+  gEfiGlobalVariableGuid                ## SOMETIMES_CONSUMES
 
 [Depex]
   gEfiHiiDatabaseProtocolGuid AND gEfiHiiConfigRoutingProtocolGuid AND gEdkiiFormBrowserEx2ProtocolGuid

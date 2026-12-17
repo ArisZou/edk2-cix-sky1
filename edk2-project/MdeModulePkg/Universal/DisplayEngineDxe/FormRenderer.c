@@ -15,6 +15,13 @@
 #include <Protocol/DisplayProtocol.h>
 #include <Protocol/FormBrowserEx.h>
 #include <Protocol/HiiPopup.h>
+#include <Protocol/Smbios.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/NvmExpressPassthru.h>
+#include <Protocol/SimpleNetwork.h>
+#include <Guid/GlobalVariable.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiRuntimeServicesTableLib.h>
 
 #include "FormRenderer.h"
 #include "Canvas.h"
@@ -47,6 +54,21 @@ STATIC UINTN           mBreadcrumbCount = 0;
 STATIC CONST EFI_GUID  mFrontPageFormSetGuid = {
   0x9e0c30bc, 0x3f06, 0x4ba6, { 0x82, 0x88, 0x09, 0x17, 0x9b, 0x85, 0x5d, 0xbe }
 };
+
+typedef struct {
+  CHAR16   Cpu[160];
+  CHAR16   Board[160];
+  CHAR16   Ram[64];
+  CHAR16   Bios[128];
+  CHAR16   Network[128];
+  CHAR16   Language[32];
+  UINTN    StorageCount;
+  BOOLEAN  HasNvme;
+  INTN     SecureBootState;
+} GUI_SYSTEM_SUMMARY;
+
+STATIC GUI_SYSTEM_SUMMARY  mSystemSummary;
+STATIC BOOLEAN             mShowSystemSummary = FALSE;
 
 STATIC
 VOID
@@ -508,6 +530,718 @@ DrawCenteredClipped (
 }
 
 STATIC
+CONST CHAR8 *
+SmbiosGetString (
+  IN CONST EFI_SMBIOS_TABLE_HEADER  *Record,
+  IN UINTN                          StringNumber
+  )
+{
+  CONST CHAR8  *Ptr;
+  UINTN        Current;
+  UINTN        Guard;
+
+  if ((Record == NULL) || (StringNumber == 0) || (Record->Length < sizeof (SMBIOS_STRUCTURE))) {
+    return NULL;
+  }
+
+  Ptr = (CONST CHAR8 *)Record + Record->Length;
+  for (Current = 1; Current <= StringNumber; Current++) {
+    if (*Ptr == '\0') {
+      return NULL;
+    }
+    if (Current == StringNumber) {
+      return Ptr;
+    }
+
+    Guard = 0;
+    while ((*Ptr != '\0') && (Guard < 512)) {
+      Ptr++;
+      Guard++;
+    }
+    if (*Ptr == '\0') {
+      Ptr++;
+    } else {
+      return NULL;
+    }
+  }
+
+  return NULL;
+}
+
+STATIC
+BOOLEAN
+SmbiosCopyString (
+  IN  CONST EFI_SMBIOS_TABLE_HEADER  *Record,
+  IN  UINTN                          StringNumber,
+  OUT CHAR16                         *Dest,
+  IN  UINTN                          DestChars
+  )
+{
+  CONST CHAR8  *Src;
+  UINTN        Len;
+
+  if ((Dest == NULL) || (DestChars == 0)) {
+    return FALSE;
+  }
+  Dest[0] = L'\0';
+  Src = SmbiosGetString (Record, StringNumber);
+  if (Src == NULL) {
+    return FALSE;
+  }
+
+  Len = 0;
+  while ((Len + 1 < DestChars) && (Src[Len] != '\0') && (Len < 255)) {
+    UINT8  Ch = (UINT8)Src[Len];
+    Dest[Len] = ((Ch >= 0x20) && (Ch != 0x7F)) ? (CHAR16)Ch : L' ';
+    Len++;
+  }
+  Dest[Len] = L'\0';
+  while ((Len > 0) && (Dest[Len - 1] == L' ')) {
+    Len--;
+    Dest[Len] = L'\0';
+  }
+
+  return (Len > 0);
+}
+
+STATIC
+VOID
+FormatMemorySummary (
+  IN  UINT64  TotalMb,
+  OUT CHAR16  *Buf,
+  IN  UINTN   BufChars
+  )
+{
+  UINT64  Gb;
+  UINT64  Rem;
+  UINT64  Tenths;
+
+  if ((Buf == NULL) || (BufChars == 0)) {
+    return;
+  }
+  Buf[0] = L'\0';
+  if (TotalMb == 0) {
+    return;
+  }
+
+  if (TotalMb >= 1024) {
+    Gb     = TotalMb / 1024;
+    Rem    = TotalMb % 1024;
+    Tenths = ((Rem * 10) + 512) / 1024;
+    if (Tenths >= 10) {
+      Gb++;
+      Tenths = 0;
+    }
+    if (Tenths == 0) {
+      UnicodeSPrint (Buf, BufChars * sizeof (CHAR16), L"%lu GB", (UINTN)Gb);
+    } else {
+      UnicodeSPrint (Buf, BufChars * sizeof (CHAR16), L"%lu.%lu GB", (UINTN)Gb, (UINTN)Tenths);
+    }
+  } else {
+    UnicodeSPrint (Buf, BufChars * sizeof (CHAR16), L"%lu MB", (UINTN)TotalMb);
+  }
+}
+
+STATIC
+BOOLEAN
+MacAddressIsUsable (
+  IN CONST UINT8  *Mac,
+  IN UINTN        Size
+  )
+{
+  BOOLEAN  AnyNonZero = FALSE;
+  BOOLEAN  AnyNotBroadcast = FALSE;
+  UINTN    Idx;
+
+  if ((Mac == NULL) || (Size == 0)) {
+    return FALSE;
+  }
+  for (Idx = 0; Idx < Size; Idx++) {
+    if (Mac[Idx] != 0) {
+      AnyNonZero = TRUE;
+    }
+    if (Mac[Idx] != 0xFF) {
+      AnyNotBroadcast = TRUE;
+    }
+  }
+  return AnyNonZero && AnyNotBroadcast;
+}
+
+STATIC
+VOID
+FormatMacAddress (
+  IN  CONST UINT8  *Mac,
+  IN  UINTN        Size,
+  OUT CHAR16       *Buf,
+  IN  UINTN        BufChars
+  )
+{
+  CONST CHAR16  Hex[] = L"0123456789abcdef";
+  UINTN         Idx;
+  UINTN         Pos;
+  UINTN         Bytes;
+
+  if ((Mac == NULL) || (Buf == NULL) || (BufChars == 0)) {
+    return;
+  }
+  Buf[0] = L'\0';
+  Bytes  = (Size > 6) ? 6 : Size;
+  Pos    = 0;
+  for (Idx = 0; (Idx < Bytes) && ((Pos + 3) < BufChars); Idx++) {
+    if (Idx > 0) {
+      Buf[Pos++] = L':';
+    }
+    Buf[Pos++] = Hex[(Mac[Idx] >> 4) & 0x0F];
+    Buf[Pos++] = Hex[Mac[Idx] & 0x0F];
+  }
+  if (Pos < BufChars) {
+    Buf[Pos] = L'\0';
+  } else {
+    Buf[BufChars - 1] = L'\0';
+  }
+}
+
+STATIC
+VOID
+CollectSystemSummary (
+  VOID
+  )
+{
+  EFI_SMBIOS_PROTOCOL      *Smbios;
+  EFI_SMBIOS_TABLE_HEADER  *Record;
+  EFI_SMBIOS_HANDLE        Handle;
+  EFI_SMBIOS_TYPE          Type;
+  EFI_STATUS               Status;
+  EFI_HANDLE               *Handles;
+  UINTN                    HandleCount;
+  UINTN                    Idx;
+  UINTN                    Iter;
+  UINT64                   TotalMb;
+  EFI_BLOCK_IO_PROTOCOL    *BlockIo;
+  EFI_SIMPLE_NETWORK_PROTOCOL  *Snp;
+  UINT8                    FallbackMac[32];
+  UINTN                    FallbackMacSize;
+  BOOLEAN                  HaveFallbackMac;
+  UINT8                    ChosenMac[32];
+  UINTN                    ChosenMacSize;
+  BOOLEAN                  HaveMac;
+  CHAR8                    LangBuf[32];
+  UINTN                    LangSize;
+  UINT8                    SecureBootValue;
+
+  ZeroMem (&mSystemSummary, sizeof (mSystemSummary));
+  mSystemSummary.SecureBootState = -1;
+
+  //
+  // CPU, board, BIOS and RAM come from SMBIOS.
+  //
+  Smbios = NULL;
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiSmbiosProtocolGuid, NULL, (VOID **)&Smbios)) && (Smbios != NULL)) {
+    Handle = SMBIOS_HANDLE_PI_RESERVED;
+    Type   = SMBIOS_TYPE_PROCESSOR_INFORMATION;
+    Record = NULL;
+    if (!EFI_ERROR (Smbios->GetNext (Smbios, &Handle, &Type, &Record, NULL)) && (Record != NULL) &&
+        (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE4, ProcessorVersion) + sizeof (UINT8)))
+    {
+      SMBIOS_TABLE_TYPE4  *CpuRecord = (SMBIOS_TABLE_TYPE4 *)Record;
+      if (!SmbiosCopyString (Record, CpuRecord->ProcessorVersion, mSystemSummary.Cpu, ARRAY_SIZE (mSystemSummary.Cpu))) {
+        SmbiosCopyString (Record, CpuRecord->ProcessorManufacturer, mSystemSummary.Cpu, ARRAY_SIZE (mSystemSummary.Cpu));
+      }
+    }
+
+    Handle = SMBIOS_HANDLE_PI_RESERVED;
+    Type   = SMBIOS_TYPE_BASEBOARD_INFORMATION;
+    Record = NULL;
+    if (!EFI_ERROR (Smbios->GetNext (Smbios, &Handle, &Type, &Record, NULL)) && (Record != NULL) &&
+        (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE2, ProductName) + sizeof (UINT8)))
+    {
+      SMBIOS_TABLE_TYPE2  *BoardRecord = (SMBIOS_TABLE_TYPE2 *)Record;
+      if (!SmbiosCopyString (Record, BoardRecord->ProductName, mSystemSummary.Board, ARRAY_SIZE (mSystemSummary.Board))) {
+        SmbiosCopyString (Record, BoardRecord->Manufacturer, mSystemSummary.Board, ARRAY_SIZE (mSystemSummary.Board));
+      }
+    }
+    if (mSystemSummary.Board[0] == L'\0') {
+      Handle = SMBIOS_HANDLE_PI_RESERVED;
+      Type   = SMBIOS_TYPE_SYSTEM_INFORMATION;
+      Record = NULL;
+      if (!EFI_ERROR (Smbios->GetNext (Smbios, &Handle, &Type, &Record, NULL)) && (Record != NULL) &&
+          (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE1, ProductName) + sizeof (UINT8)))
+      {
+        SMBIOS_TABLE_TYPE1  *SystemRecord = (SMBIOS_TABLE_TYPE1 *)Record;
+        SmbiosCopyString (Record, SystemRecord->ProductName, mSystemSummary.Board, ARRAY_SIZE (mSystemSummary.Board));
+      }
+    }
+
+    Handle = SMBIOS_HANDLE_PI_RESERVED;
+    Type   = SMBIOS_TYPE_BIOS_INFORMATION;
+    Record = NULL;
+    if (!EFI_ERROR (Smbios->GetNext (Smbios, &Handle, &Type, &Record, NULL)) && (Record != NULL) &&
+        (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE0, BiosVersion) + sizeof (UINT8)))
+    {
+      SMBIOS_TABLE_TYPE0  *BiosRecord = (SMBIOS_TABLE_TYPE0 *)Record;
+      if (!SmbiosCopyString (Record, BiosRecord->BiosVersion, mSystemSummary.Bios, ARRAY_SIZE (mSystemSummary.Bios))) {
+        if (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE0, SystemBiosMinorRelease) + sizeof (UINT8)) {
+          UnicodeSPrint (
+            mSystemSummary.Bios,
+            sizeof (mSystemSummary.Bios),
+            L"%u.%u",
+            (UINT32)BiosRecord->SystemBiosMajorRelease,
+            (UINT32)BiosRecord->SystemBiosMinorRelease
+            );
+        }
+      }
+    }
+
+    TotalMb = 0;
+    Handle  = SMBIOS_HANDLE_PI_RESERVED;
+    Type    = SMBIOS_TYPE_MEMORY_DEVICE;
+    for (Iter = 0; Iter < 1024; Iter++) {
+      Record = NULL;
+      if (EFI_ERROR (Smbios->GetNext (Smbios, &Handle, &Type, &Record, NULL)) || (Record == NULL)) {
+        break;
+      }
+      if (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE17, Size) + sizeof (UINT16)) {
+        SMBIOS_TABLE_TYPE17  *MemRecord = (SMBIOS_TABLE_TYPE17 *)Record;
+        UINT64               DeviceMb = 0;
+
+        if (MemRecord->Size == 0x7FFF) {
+          if (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE17, ExtendedSize) + sizeof (UINT32)) {
+            UINT32  ExtSize = MemRecord->ExtendedSize & 0x7FFFFFFF;
+            if (ExtSize != 0) {
+              DeviceMb = ExtSize;
+            }
+          }
+        } else if ((MemRecord->Size != 0) && (MemRecord->Size != 0xFFFF)) {
+          DeviceMb = MemRecord->Size;
+        }
+        if ((DeviceMb > 0) && (TotalMb <= (MAX_UINT64 - DeviceMb))) {
+          TotalMb += DeviceMb;
+        }
+      }
+    }
+
+    if (TotalMb == 0) {
+      Handle = SMBIOS_HANDLE_PI_RESERVED;
+      Type   = SMBIOS_TYPE_PHYSICAL_MEMORY_ARRAY;
+      Record = NULL;
+      if (!EFI_ERROR (Smbios->GetNext (Smbios, &Handle, &Type, &Record, NULL)) && (Record != NULL) &&
+          (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE16, MaximumCapacity) + sizeof (UINT32)))
+      {
+        SMBIOS_TABLE_TYPE16  *ArrayRecord = (SMBIOS_TABLE_TYPE16 *)Record;
+        if (ArrayRecord->MaximumCapacity == 0x80000000) {
+          if (Record->Length >= OFFSET_OF (SMBIOS_TABLE_TYPE16, ExtendedMaximumCapacity) + sizeof (UINT64)) {
+            TotalMb = ArrayRecord->ExtendedMaximumCapacity / (1024 * 1024);
+          }
+        } else if (ArrayRecord->MaximumCapacity != 0) {
+          TotalMb = ArrayRecord->MaximumCapacity / 1024;
+        }
+      }
+    }
+
+    FormatMemorySummary (TotalMb, mSystemSummary.Ram, ARRAY_SIZE (mSystemSummary.Ram));
+  }
+
+  //
+  // Storage count and NVMe presence from BlockIo / NVM Express Pass Thru.
+  //
+  Handles     = NULL;
+  HandleCount = 0;
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &HandleCount, &Handles)) &&
+      (Handles != NULL))
+  {
+    for (Idx = 0; Idx < HandleCount; Idx++) {
+      BlockIo = NULL;
+      if (!EFI_ERROR (gBS->HandleProtocol (Handles[Idx], &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) &&
+          (BlockIo != NULL) && (BlockIo->Media != NULL) &&
+          BlockIo->Media->MediaPresent && !BlockIo->Media->LogicalPartition &&
+          (BlockIo->Media->LastBlock > 0))
+      {
+        mSystemSummary.StorageCount++;
+      }
+    }
+    FreePool (Handles);
+  }
+
+  Handles     = NULL;
+  HandleCount = 0;
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiNvmExpressPassThruProtocolGuid, NULL, &HandleCount, &Handles)) &&
+      (Handles != NULL))
+  {
+    mSystemSummary.HasNvme = (HandleCount > 0);
+    FreePool (Handles);
+  }
+
+  //
+  // Active NIC and MAC address from Simple Network Protocol.
+  //
+  HaveMac         = FALSE;
+  ChosenMacSize   = 0;
+  HaveFallbackMac = FALSE;
+  FallbackMacSize = 0;
+  Handles         = NULL;
+  HandleCount     = 0;
+  if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleNetworkProtocolGuid, NULL, &HandleCount, &Handles)) &&
+      (Handles != NULL))
+  {
+    for (Idx = 0; (Idx < HandleCount) && !HaveMac; Idx++) {
+      Snp = NULL;
+      if (EFI_ERROR (gBS->HandleProtocol (Handles[Idx], &gEfiSimpleNetworkProtocolGuid, (VOID **)&Snp)) ||
+          (Snp == NULL) || (Snp->Mode == NULL))
+      {
+        continue;
+      }
+
+      {
+        UINTN  MacSize = Snp->Mode->HwAddressSize;
+        UINT8  *MacPtr = NULL;
+
+        if (MacSize > sizeof (EFI_MAC_ADDRESS)) {
+          MacSize = sizeof (EFI_MAC_ADDRESS);
+        }
+        if (MacSize == 0) {
+          MacSize = 6;
+        }
+        if (MacAddressIsUsable (Snp->Mode->CurrentAddress.Addr, MacSize)) {
+          MacPtr = Snp->Mode->CurrentAddress.Addr;
+        } else if (MacAddressIsUsable (Snp->Mode->PermanentAddress.Addr, MacSize)) {
+          MacPtr = Snp->Mode->PermanentAddress.Addr;
+        }
+
+        if (MacPtr != NULL) {
+          BOOLEAN  Active = (Snp->Mode->State == EfiSimpleNetworkInitialized) &&
+                            (!Snp->Mode->MediaPresentSupported || Snp->Mode->MediaPresent);
+          if (Active) {
+            CopyMem (ChosenMac, MacPtr, MacSize);
+            ChosenMacSize = MacSize;
+            HaveMac       = TRUE;
+          } else if (!HaveFallbackMac) {
+            CopyMem (FallbackMac, MacPtr, MacSize);
+            FallbackMacSize = MacSize;
+            HaveFallbackMac = TRUE;
+          }
+        }
+      }
+    }
+    FreePool (Handles);
+  }
+  if (!HaveMac && HaveFallbackMac) {
+    CopyMem (ChosenMac, FallbackMac, FallbackMacSize);
+    ChosenMacSize = FallbackMacSize;
+    HaveMac       = TRUE;
+  }
+  if (HaveMac) {
+    FormatMacAddress (ChosenMac, ChosenMacSize, mSystemSummary.Network, ARRAY_SIZE (mSystemSummary.Network));
+  }
+
+  //
+  // Platform language and Secure Boot state.
+  //
+  ZeroMem (LangBuf, sizeof (LangBuf));
+  LangSize = sizeof (LangBuf) - 1;
+  Status   = gRT->GetVariable (
+                    EFI_PLATFORM_LANG_VARIABLE_NAME,
+                    &gEfiGlobalVariableGuid,
+                    NULL,
+                    &LangSize,
+                    LangBuf
+                    );
+  if (!EFI_ERROR (Status)) {
+    LangBuf[(LangSize < sizeof (LangBuf)) ? LangSize : (sizeof (LangBuf) - 1)] = '\0';
+    for (Idx = 0; (Idx + 1 < ARRAY_SIZE (mSystemSummary.Language)) && (LangBuf[Idx] != '\0'); Idx++) {
+      UINT8  Ch = (UINT8)LangBuf[Idx];
+      mSystemSummary.Language[Idx] = ((Ch >= 0x20) && (Ch != 0x7F)) ? (CHAR16)Ch : L' ';
+    }
+    mSystemSummary.Language[Idx] = L'\0';
+  } else {
+    UnicodeSPrint (mSystemSummary.Language, sizeof (mSystemSummary.Language), L"en-US");
+  }
+
+  SecureBootValue = 0;
+  LangSize        = sizeof (SecureBootValue);
+  Status          = gRT->GetVariable (
+                          EFI_SECURE_BOOT_MODE_NAME,
+                          &gEfiGlobalVariableGuid,
+                          NULL,
+                          &LangSize,
+                          &SecureBootValue
+                          );
+  if (!EFI_ERROR (Status) && (LangSize >= sizeof (UINT8))) {
+    mSystemSummary.SecureBootState = (SecureBootValue != 0) ? 1 : 0;
+  }
+}
+
+STATIC
+VOID
+DrawSummaryRow (
+  IN INTN         X,
+  IN INTN         Y,
+  IN INTN         LabelWidth,
+  IN INTN         ValueWidth,
+  IN CONST CHAR16 *Label,
+  IN CONST CHAR16 *Value
+  )
+{
+  if ((Label == NULL) || (Value == NULL) || (LabelWidth <= 0) || (ValueWidth <= 0)) {
+    return;
+  }
+  DrawStringEllipsis (&mCanvas, X, Y, Label, LabelWidth - 8, 1, COLOR_TEXT_SECONDARY);
+  DrawStringEllipsis (&mCanvas, X + LabelWidth, Y, Value, ValueWidth, 1, COLOR_TEXT_PRIMARY);
+}
+
+STATIC
+VOID
+DrawSystemSummaryCard (
+  IN INTN  X,
+  IN INTN  Y,
+  IN INTN  W,
+  IN INTN  H
+  )
+{
+  CONST CHAR16  *Labels[8];
+  CONST CHAR16  *Values[8];
+  CHAR16        StorageBuf[64];
+  INTN          LabelColWidth;
+  INTN          ValueWidth;
+  INTN          RowStep;
+  INTN          MaxRows;
+  INTN          Row;
+  UINTN         Idx;
+
+  if ((W <= 24) || (H <= 24)) {
+    return;
+  }
+
+  Labels[0] = mChrome->SummaryCpu;
+  Labels[1] = mChrome->SummaryBoard;
+  Labels[2] = mChrome->SummaryRam;
+  Labels[3] = mChrome->SummaryBios;
+  Labels[4] = mChrome->SummaryStorage;
+  Labels[5] = mChrome->SummaryNetwork;
+  Labels[6] = mChrome->SummaryLanguage;
+  Labels[7] = mChrome->SummarySecureBoot;
+
+  Values[0] = (mSystemSummary.Cpu[0] != L'\0') ? mSystemSummary.Cpu : mChrome->ValueUnknown;
+  Values[1] = (mSystemSummary.Board[0] != L'\0') ? mSystemSummary.Board : mChrome->ValueUnknown;
+  Values[2] = (mSystemSummary.Ram[0] != L'\0') ? mSystemSummary.Ram : mChrome->ValueUnknown;
+  Values[3] = (mSystemSummary.Bios[0] != L'\0') ? mSystemSummary.Bios : mChrome->ValueUnknown;
+
+  StorageBuf[0] = L'\0';
+  if (mSystemSummary.StorageCount == 0) {
+    Values[4] = mChrome->ValueNone;
+  } else {
+    if (mSystemSummary.HasNvme) {
+      UnicodeSPrint (StorageBuf, sizeof (StorageBuf), L"%u (NVMe)", (UINT32)mSystemSummary.StorageCount);
+    } else {
+      UnicodeSPrint (StorageBuf, sizeof (StorageBuf), L"%u", (UINT32)mSystemSummary.StorageCount);
+    }
+    Values[4] = StorageBuf;
+  }
+
+  Values[5] = (mSystemSummary.Network[0] != L'\0') ? mSystemSummary.Network : mChrome->ValueNone;
+  Values[6] = (mSystemSummary.Language[0] != L'\0') ? mSystemSummary.Language : mChrome->ValueUnknown;
+  if (mSystemSummary.SecureBootState > 0) {
+    Values[7] = mChrome->ValueEnabled;
+  } else if (mSystemSummary.SecureBootState == 0) {
+    Values[7] = mChrome->ValueDisabled;
+  } else {
+    Values[7] = mChrome->ValueUnknown;
+  }
+
+  CanvasFillRect (&mCanvas, X, Y, W, H, COLOR_BG_HEADER);
+  CanvasDrawBorder (&mCanvas, X, Y, W, H, 1, COLOR_BORDER);
+  DrawStringEllipsis (
+    &mCanvas,
+    X + 12,
+    Y + 6,
+    mChrome->SummaryTitle,
+    W - 24,
+    1,
+    COLOR_ACCENT
+    );
+  CanvasFillRect (&mCanvas, X + 12, Y + 36, W - 24, 1, COLOR_BORDER);
+
+  LabelColWidth = 0;
+  for (Idx = 0; Idx < ARRAY_SIZE (Labels); Idx++) {
+    INTN  CurW = FontMeasureString (Labels[Idx], 1) + 12;
+    if (CurW > LabelColWidth) {
+      LabelColWidth = CurW;
+    }
+  }
+  if (LabelColWidth > (((W - 24) * 52) / 100)) {
+    LabelColWidth = ((W - 24) * 52) / 100;
+  }
+  if (LabelColWidth < 56) {
+    LabelColWidth = 56;
+  }
+  ValueWidth = W - 24 - LabelColWidth;
+  if (ValueWidth < 20) {
+    return;
+  }
+
+  RowStep = 24;
+  if ((H - 42 - 4) >= (8 * 22) && (H - 42 - 4) < (8 * 24)) {
+    RowStep = 22;
+  }
+  MaxRows = (H - 42 - 4) / RowStep;
+  if (MaxRows > 8) {
+    MaxRows = 8;
+  }
+  if (MaxRows < 0) {
+    MaxRows = 0;
+  }
+
+  for (Row = 0; Row < MaxRows; Row++) {
+    DrawSummaryRow (
+      X + 12,
+      Y + 42 + (Row * RowStep),
+      LabelColWidth,
+      ValueWidth,
+      Labels[Row],
+      Values[Row]
+      );
+  }
+}
+
+STATIC
+VOID
+ShowToast (
+  IN CONST CHAR16  *Message,
+  IN BOOLEAN       Success
+  )
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Saved;
+  INTN                           ScreenW;
+  INTN                           ScreenH;
+  INTN                           ToastW;
+  INTN                           ToastH;
+  INTN                           ToastX;
+  INTN                           ToastY;
+  INTN                           MaxToastW;
+  UINTN                          PixelCount;
+  INTN                           Row;
+  INTN                           Col;
+
+  if ((Message == NULL) || (mCanvas.BackBuffer == NULL) ||
+      (mCanvas.Width == 0) || (mCanvas.Height == 0))
+  {
+    return;
+  }
+
+  ScreenW   = (INTN)mCanvas.Width;
+  ScreenH   = (INTN)mCanvas.Height;
+  MaxToastW = ScreenW - 32;
+  if (MaxToastW < 80) {
+    MaxToastW = ScreenW;
+  }
+  ToastW = FontMeasureString (Message, 1) + 40;
+  if (ToastW < 120) {
+    ToastW = 120;
+  }
+  if (ToastW > MaxToastW) {
+    ToastW = MaxToastW;
+  }
+  if (ToastW < 1) {
+    ToastW = 1;
+  }
+  ToastH = FontLineHeight () + 24;
+  if (ToastH > (ScreenH - 16)) {
+    ToastH = ScreenH - 16;
+  }
+  if (ToastH < 1) {
+    ToastH = 1;
+  }
+
+  ToastX = (ScreenW - ToastW) / 2;
+  if (ToastX < 0) {
+    ToastX = 0;
+  }
+  ToastY = ScreenH - LAYOUT_FOOTER_H - ToastH - 16;
+  if (ToastY < 8) {
+    ToastY = 8;
+  }
+  if ((ToastY + ToastH) > ScreenH) {
+    ToastY = ScreenH - ToastH;
+    if (ToastY < 0) {
+      ToastY = 0;
+    }
+  }
+
+  PixelCount = (UINTN)ToastW * (UINTN)ToastH;
+  Saved      = NULL;
+  if (PixelCount <= MAX_UINTN / sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)) {
+    Saved = AllocatePool (PixelCount * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+  }
+
+  CanvasRestoreCursor (&mCanvas);
+  if (Saved != NULL) {
+    for (Row = 0; Row < ToastH; Row++) {
+      for (Col = 0; Col < ToastW; Col++) {
+        INTN  Px = ToastX + Col;
+        INTN  Py = ToastY + Row;
+        if ((Px >= 0) && (Px < ScreenW) && (Py >= 0) && (Py < ScreenH)) {
+          Saved[(UINTN)Row * (UINTN)ToastW + (UINTN)Col] =
+            mCanvas.BackBuffer[(UINTN)Py * mCanvas.Width + (UINTN)Px];
+        }
+      }
+    }
+  }
+
+  CanvasFillRect (&mCanvas, ToastX, ToastY, ToastW, ToastH, COLOR_BG_MODAL);
+  CanvasDrawBorder (
+    &mCanvas,
+    ToastX,
+    ToastY,
+    ToastW,
+    ToastH,
+    2,
+    Success ? COLOR_ACCENT : COLOR_BORDER
+    );
+  DrawCenteredClipped (ToastX, ToastY, ToastW, ToastH, Message, COLOR_TEXT_PRIMARY);
+  CanvasPresentRect (&mCanvas, ToastX, ToastY, ToastW, ToastH);
+
+  gBS->Stall (1500000);
+
+  if (Saved != NULL) {
+    for (Row = 0; Row < ToastH; Row++) {
+      for (Col = 0; Col < ToastW; Col++) {
+        INTN  Px = ToastX + Col;
+        INTN  Py = ToastY + Row;
+        if ((Px >= 0) && (Px < ScreenW) && (Py >= 0) && (Py < ScreenH)) {
+          mCanvas.BackBuffer[(UINTN)Py * mCanvas.Width + (UINTN)Px] =
+            Saved[(UINTN)Row * (UINTN)ToastW + (UINTN)Col];
+        }
+      }
+    }
+    FreePool (Saved);
+    CanvasPresentRect (&mCanvas, ToastX, ToastY, ToastW, ToastH);
+  } else {
+    CanvasPresent (&mCanvas);
+  }
+}
+
+STATIC
+VOID
+HandleScreenshotEvent (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  CHAR16      FileName[32];
+  CHAR16      Message[256];
+
+  mChrome = GuiChromeRefresh ();
+  ZeroMem (FileName, sizeof (FileName));
+  Status = CanvasSaveScreenshot (&mCanvas, FileName, ARRAY_SIZE (FileName));
+  if (!EFI_ERROR (Status) && (FileName[0] != L'\0')) {
+    UnicodeSPrint (Message, sizeof (Message), L"%s: %s", mChrome->ScreenshotSavedPrefix, FileName);
+    ShowToast (Message, TRUE);
+  } else {
+    UnicodeSPrint (Message, sizeof (Message), L"%s", mChrome->ScreenshotError);
+    ShowToast (Message, FALSE);
+  }
+}
+
+STATIC
 VOID
 FitModalToCanvas (
   IN OUT INTN  *Width,
@@ -934,7 +1668,10 @@ RunChoiceModal (
       }
 
       InputWaitEvent (&Event);
-      if ((Event.Type == GuiInputLeft) && (Sel > 0)) {
+      if (Event.Type == GuiInputF12) {
+        HandleScreenshotEvent ();
+        Redraw = TRUE;
+      } else if ((Event.Type == GuiInputLeft) && (Sel > 0)) {
         Sel--;
         Redraw = TRUE;
       } else if ((Event.Type == GuiInputRight) && ((Sel + 1) < ButtonCount)) {
@@ -1144,7 +1881,10 @@ RunOneOfModal (
       }
 
       InputWaitEvent (&Event);
-      if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelOpt > 0)) {
+      if (Event.Type == GuiInputF12) {
+        HandleScreenshotEvent ();
+        Redraw = TRUE;
+      } else if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelOpt > 0)) {
         SelOpt--;
         if (SelOpt < Scroll) {
           Scroll = SelOpt;
@@ -1227,6 +1967,378 @@ RunOneOfModal (
         if (Title != NULL) {
           FreePool (Title);
         }
+        return FALSE;
+      }
+    }
+  }
+}
+
+STATIC
+BOOLEAN
+RunSearchModal (
+  IN  FORM_DISPLAY_ENGINE_FORM       *FormData,
+  IN  FORM_DISPLAY_ENGINE_STATEMENT  **Items,
+  IN  UINTN                          ItemCount,
+  OUT UINTN                          *ChosenIndex
+  )
+{
+  UINTN            Matches[MAX_VISIBLE_STATEMENTS];
+  UINTN            MatchCount;
+  UINTN            Sel;
+  UINTN            Scroll;
+  UINTN            MaxRows;
+  CHAR16           Query[64];
+  UINTN            QueryLen;
+  BOOLEAN          MatchesDirty;
+  INTN             ModalW;
+  INTN             ModalH;
+  INTN             ModalX;
+  INTN             ModalY;
+  INTN             InputX;
+  INTN             InputY;
+  INTN             InputW;
+  INTN             InputH;
+  INTN             ListY;
+  INTN             ListH;
+  INTN             FooterY;
+  INTN             RowH;
+  GUI_INPUT_EVENT  Event;
+  INTN             MouseX;
+  INTN             MouseY;
+
+  if ((FormData == NULL) || (Items == NULL) || (ChosenIndex == NULL)) {
+    return FALSE;
+  }
+
+  mChrome     = GuiChromeRefresh ();
+  Query[0]    = L'\0';
+  QueryLen    = 0;
+  MatchCount  = 0;
+  Sel         = 0;
+  Scroll      = 0;
+  MatchesDirty = TRUE;
+  *ChosenIndex = 0;
+
+  RowH   = 46;
+  ModalW = 760;
+  {
+    INTN  FixedH = 132 + 62;
+    INTN  TargetRows = 9;
+    INTN  AvailRows = ((INTN)mCanvas.Height - (MODAL_MARGIN * 2) - FixedH) / RowH;
+    if (AvailRows < 1) {
+      AvailRows = 1;
+    }
+    if (TargetRows > AvailRows) {
+      TargetRows = AvailRows;
+    }
+    ModalH = FixedH + (TargetRows * RowH);
+  }
+  FitModalToCanvas (&ModalW, &ModalH, &ModalX, &ModalY);
+  InputX  = ModalX + 24;
+  InputY  = ModalY + 72;
+  InputW  = ModalW - 48;
+  InputH  = 44;
+  ListY   = ModalY + 132;
+  FooterY = ModalY + ModalH - 50;
+  ListH   = FooterY - 10 - ListY;
+  if (ListH < RowH) {
+    ListH = RowH;
+  }
+  MaxRows = (UINTN)(ListH / RowH);
+  if (MaxRows < 1) {
+    MaxRows = 1;
+  }
+
+  CanvasRestoreCursor (&mCanvas);
+  CanvasFillRectAlpha (&mCanvas, 0, 0, (INTN)mCanvas.Width, (INTN)mCanvas.Height, GUI_RGB (0, 0, 0), 160);
+  CanvasPresent (&mCanvas);
+
+  {
+    BOOLEAN  Redraw = TRUE;
+
+    while (TRUE) {
+      if (Redraw) {
+        UINTN  Idx;
+
+        CanvasClearCursor (&mCanvas);
+
+        if (MatchesDirty) {
+          MatchCount = 0;
+          for (Idx = 0; (Idx < ItemCount) && (MatchCount < MAX_VISIBLE_STATEMENTS); Idx++) {
+            EFI_STRING_ID  PromptId;
+            EFI_STRING_ID  HelpId;
+            EFI_STRING_ID  TextTwoId;
+            EFI_STRING     PromptStr;
+            EFI_STRING     HelpStr;
+            BOOLEAN        Match;
+
+            if (!IsStatementSelectable (Items[Idx])) {
+              continue;
+            }
+            if (QueryLen == 0) {
+              Matches[MatchCount++] = Idx;
+              continue;
+            }
+
+            GetStatementHeader (Items[Idx], &PromptId, &HelpId, &TextTwoId);
+            PromptStr = (PromptId != 0) ? HiiGetString (FormData->HiiHandle, PromptId, NULL) : NULL;
+            HelpStr   = (HelpId != 0) ? HiiGetString (FormData->HiiHandle, HelpId, NULL) : NULL;
+            Match     = ((PromptStr != NULL) && WideContainsNoCase (PromptStr, Query)) ||
+                        ((HelpStr != NULL) && WideContainsNoCase (HelpStr, Query));
+            if (PromptStr != NULL) {
+              FreePool (PromptStr);
+            }
+            if (HelpStr != NULL) {
+              FreePool (HelpStr);
+            }
+            if (Match) {
+              Matches[MatchCount++] = Idx;
+            }
+          }
+          Sel = 0;
+          Scroll = 0;
+          MatchesDirty = FALSE;
+        }
+
+        if (MatchCount == 0) {
+          Sel    = 0;
+          Scroll = 0;
+        } else {
+          if (Sel >= MatchCount) {
+            Sel = MatchCount - 1;
+          }
+          if (Sel < Scroll) {
+            Scroll = Sel;
+          }
+          if (Sel >= (Scroll + MaxRows)) {
+            Scroll = Sel - MaxRows + 1;
+          }
+        }
+
+        CanvasFillRect (&mCanvas, ModalX, ModalY, ModalW, ModalH, COLOR_BG_MODAL);
+        CanvasDrawBorder (&mCanvas, ModalX, ModalY, ModalW, ModalH, LAYOUT_BORDER_W, COLOR_ACCENT);
+
+        DrawStringEllipsis (
+          &mCanvas,
+          ModalX + 24,
+          ModalY + 18,
+          mChrome->SearchTitle,
+          ModalW - 48,
+          1,
+          COLOR_ACCENT
+          );
+        CanvasFillRect (&mCanvas, ModalX + 20, ModalY + 58, ModalW - 40, 2, COLOR_BORDER);
+
+        CanvasFillRect (&mCanvas, InputX, InputY, InputW, InputH, COLOR_BG_MAIN);
+        CanvasDrawBorder (&mCanvas, InputX, InputY, InputW, InputH, 2, (QueryLen > 0) ? COLOR_ACCENT : COLOR_BORDER);
+        if (QueryLen == 0) {
+          DrawStringEllipsis (
+            &mCanvas,
+            InputX + 12,
+            InputY + (InputH - FontLineHeight ()) / 2,
+            mChrome->SearchPlaceholder,
+            InputW - 24,
+            1,
+            COLOR_TEXT_DIM
+            );
+        } else {
+          INTN  QueryW = FontMeasureString (Query, 1);
+          INTN  DrawW  = InputW - 24;
+          INTN  CaretX;
+
+          DrawStringEllipsis (
+            &mCanvas,
+            InputX + 12,
+            InputY + (InputH - FontLineHeight ()) / 2,
+            Query,
+            DrawW,
+            1,
+            COLOR_TEXT_PRIMARY
+            );
+          CaretX = InputX + 12 + QueryW + 2;
+          if ((CaretX < (InputX + InputW - 8)) && (QueryW < DrawW)) {
+            CanvasFillRect (
+              &mCanvas,
+              CaretX,
+              InputY + 6,
+              2,
+              InputH - 12,
+              COLOR_ACCENT
+              );
+          }
+        }
+
+        if (MatchCount == 0) {
+          DrawCenteredClipped (
+            ModalX + 24,
+            ListY,
+            ModalW - 48,
+            (INTN)(MaxRows * (UINTN)RowH),
+            mChrome->SearchNoResults,
+            COLOR_TEXT_DIM
+            );
+        } else {
+          for (Idx = 0; (Idx < MaxRows) && ((Scroll + Idx) < MatchCount); Idx++) {
+            UINTN          CurMatch = Matches[Scroll + Idx];
+            INTN           RowY     = ListY + (INTN)Idx * RowH;
+            EFI_STRING_ID  PromptId;
+            EFI_STRING_ID  HelpId;
+            EFI_STRING_ID  TextTwoId;
+            EFI_STRING     PromptStr;
+
+            if ((Scroll + Idx) == Sel) {
+              CanvasFillRect (&mCanvas, ModalX + 12, RowY, ModalW - 28, RowH - 4, COLOR_BG_ROW_HOVER);
+              CanvasFillRect (&mCanvas, ModalX + 12, RowY, LAYOUT_ACCENT_BAR_W, RowH - 4, COLOR_ACCENT);
+            }
+
+            GetStatementHeader (Items[CurMatch], &PromptId, &HelpId, &TextTwoId);
+            PromptStr = (PromptId != 0) ? HiiGetString (FormData->HiiHandle, PromptId, NULL) : NULL;
+            DrawStringEllipsis (
+              &mCanvas,
+              ModalX + 30,
+              RowY + ((RowH - 4 - FontLineHeight ()) / 2),
+              (PromptStr != NULL) ? PromptStr : mChrome->EntryFallback,
+              ModalW - 60,
+              1,
+              ((Scroll + Idx) == Sel) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_SECONDARY
+              );
+            if (PromptStr != NULL) {
+              FreePool (PromptStr);
+            }
+          }
+
+          DrawScrollbar (
+            ModalX + ModalW - 12,
+            ListY,
+            (INTN)(MaxRows * (UINTN)RowH),
+            6,
+            MaxRows,
+            MatchCount,
+            Scroll
+            );
+        }
+
+        DrawStringEllipsis (
+          &mCanvas,
+          ModalX + 24,
+          FooterY + ((50 - FontLineHeight ()) / 2),
+          mChrome->SearchHint,
+          ModalW - 48,
+          1,
+          COLOR_TEXT_DIM
+          );
+
+        InputGetCursor (&MouseX, &MouseY);
+        CanvasDrawCursor (&mCanvas, MouseX, MouseY);
+        CanvasPresentRect (&mCanvas, ModalX, ModalY, ModalW, ModalH);
+        CanvasPresentCursor (&mCanvas);
+        Redraw = FALSE;
+      }
+
+      InputWaitEvent (&Event);
+      if (Event.Type == GuiInputF12) {
+        HandleScreenshotEvent ();
+        Redraw = TRUE;
+      } else if (Event.Type == GuiInputSearch) {
+        continue;
+      } else if ((Event.Type == GuiInputChar) || (Event.Type == GuiInputPlus) || (Event.Type == GuiInputMinus)) {
+        if (((QueryLen + 1) < ARRAY_SIZE (Query)) && (Event.Char >= 0x20) && (Event.Char <= 0xFF)) {
+          Query[QueryLen++] = Event.Char;
+          Query[QueryLen]   = L'\0';
+          MatchesDirty       = TRUE;
+          Redraw             = TRUE;
+        }
+      } else if ((Event.Type == GuiInputEnter) && (Event.Char == L' ')) {
+        if ((QueryLen + 1) < ARRAY_SIZE (Query)) {
+          Query[QueryLen++] = L' ';
+          Query[QueryLen]   = L'\0';
+          MatchesDirty       = TRUE;
+          Redraw             = TRUE;
+        }
+      } else if (Event.Type == GuiInputBack) {
+        if (QueryLen > 0) {
+          QueryLen--;
+          Query[QueryLen] = L'\0';
+          MatchesDirty     = TRUE;
+          Redraw           = TRUE;
+        } else {
+          return FALSE;
+        }
+      } else if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (MatchCount > 0) && (Sel > 0)) {
+        Sel--;
+        if (Sel < Scroll) {
+          Scroll = Sel;
+        }
+        Redraw = TRUE;
+      } else if (((Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) &&
+                 (MatchCount > 0) && ((Sel + 1) < MatchCount))
+      {
+        Sel++;
+        if (Sel >= (Scroll + MaxRows)) {
+          Scroll = Sel - MaxRows + 1;
+        }
+        Redraw = TRUE;
+      } else if (Event.Type == GuiInputPageUp) {
+        if ((MatchCount > 0) && (Sel > 0)) {
+          Sel = (Sel > MaxRows) ? (Sel - MaxRows) : 0;
+          if (Sel < Scroll) {
+            Scroll = Sel;
+          }
+          Redraw = TRUE;
+        }
+      } else if (Event.Type == GuiInputPageDown) {
+        if ((MatchCount > 0) && ((Sel + 1) < MatchCount)) {
+          Sel = ((Sel + MaxRows) < MatchCount) ? (Sel + MaxRows) : (MatchCount - 1);
+          if (Sel >= (Scroll + MaxRows)) {
+            Scroll = Sel - MaxRows + 1;
+          }
+          Redraw = TRUE;
+        }
+      } else if (Event.Type == GuiInputMouseMove) {
+        UINTN  NewSel = Sel;
+        if ((MatchCount > 0) &&
+            (Event.MouseX >= ModalX) && (Event.MouseX < (ModalX + ModalW)) &&
+            (Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)RowH))))
+        {
+          UINTN  Hover = (UINTN)((Event.MouseY - ListY) / RowH);
+          if ((Scroll + Hover) < MatchCount) {
+            NewSel = Scroll + Hover;
+          }
+        }
+        if (NewSel != Sel) {
+          Sel = NewSel;
+          if (Sel < Scroll) {
+            Scroll = Sel;
+          }
+          if (Sel >= (Scroll + MaxRows)) {
+            Scroll = Sel - MaxRows + 1;
+          }
+          Redraw = TRUE;
+        } else {
+          CanvasDrawCursorFast (&mCanvas, Event.MouseX, Event.MouseY);
+        }
+      } else if (Event.Type == GuiInputMouseClick) {
+        if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
+            (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)))
+        {
+          return FALSE;
+        }
+        if ((MatchCount > 0) &&
+            (Event.MouseX >= ModalX) && (Event.MouseX < (ModalX + ModalW)) &&
+            (Event.MouseY >= ListY) && (Event.MouseY < (ListY + (INTN)(MaxRows * (UINTN)RowH))))
+        {
+          UINTN  Clicked = (UINTN)((Event.MouseY - ListY) / RowH);
+          if ((Scroll + Clicked) < MatchCount) {
+            *ChosenIndex = Matches[Scroll + Clicked];
+            return TRUE;
+          }
+        }
+      } else if (Event.Type == GuiInputEnter) {
+        if (MatchCount > 0) {
+          *ChosenIndex = Matches[Sel];
+          return TRUE;
+        }
+      } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputMouseRightClick)) {
         return FALSE;
       }
     }
@@ -1443,7 +2555,10 @@ RunNumericModal (
       }
 
       InputWaitEvent (&Event);
-      if ((Event.Type == GuiInputLeft) || (Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) {
+      if (Event.Type == GuiInputF12) {
+        HandleScreenshotEvent ();
+        Redraw = TRUE;
+      } else if ((Event.Type == GuiInputLeft) || (Event.Type == GuiInputDown) || (Event.Type == GuiInputWheelDown)) {
         UINT64  NewVal = StepNumericDown (CurVal, MinVal, StepVal);
         if (NewVal != CurVal) {
           CurVal = NewVal;
@@ -1737,7 +2852,10 @@ RunOrderedListModal (
       }
 
       InputWaitEvent (&Event);
-      if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelIdx > 0)) {
+      if (Event.Type == GuiInputF12) {
+        HandleScreenshotEvent ();
+        Redraw = TRUE;
+      } else if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (SelIdx > 0)) {
         SelIdx--;
         if (SelIdx < Scroll) {
           Scroll = SelIdx;
@@ -1943,6 +3061,27 @@ ConfirmSaveAndExit (
 }
 
 STATIC
+BOOLEAN
+ConfirmLoadDefaults (
+  VOID
+  )
+{
+  CONST CHAR16  *Btns[2];
+
+  mChrome = GuiChromeRefresh ();
+  Btns[0] = mChrome->DefaultsBtn;
+  Btns[1] = mChrome->CancelLabel;
+  return RunChoiceModal (
+           mChrome->DefaultsModalTitle,
+           mChrome->DefaultsModalMsg,
+           Btns,
+           2,
+           1,
+           1
+           ) == 0;
+}
+
+STATIC
 VOID
 DrawFormRow (
   IN FORM_DISPLAY_ENGINE_FORM       *FormData,
@@ -2074,6 +3213,12 @@ DrawHelpContent (
   INTN   ContentY = HelpY + LAYOUT_BORDER_W;
   INTN   ContentW = HelpW - (LAYOUT_BORDER_W * 2);
   INTN   ContentH = HelpDividerY + 1 - ContentY;
+  INTN   TextX    = HelpX + 20;
+  INTN   TextY    = HelpY + 76;
+  INTN   TextW    = HelpW - 40;
+  INTN   TextH    = (HelpDividerY - 8) - TextY;
+  INTN   SummaryY = 0;
+  INTN   SummaryH = 0;
 
   if ((ContentW <= 0) || (ContentH <= 0)) {
     return;
@@ -2083,7 +3228,25 @@ DrawHelpContent (
   FontDrawString (&mCanvas, HelpX + 20, HelpY + 18, mChrome->HelpTitle, LAYOUT_FONT_SCALE, COLOR_ACCENT);
   CanvasFillRect (&mCanvas, HelpX + 20, HelpY + 56, HelpW - 40, 2, COLOR_BORDER);
 
-  if (ItemCount > 0) {
+  if (mShowSystemSummary) {
+    INTN  MaxHelpH = FontLineHeight () + 36;
+    if (TextH > MaxHelpH) {
+      TextH = MaxHelpH;
+    }
+    if (TextH < 0) {
+      TextH = 0;
+    }
+    SummaryY = TextY + TextH + 12;
+    SummaryH = (HelpDividerY - 8) - SummaryY;
+    if (SummaryH > 250) {
+      SummaryH = 250;
+    }
+    if (SummaryH < 40) {
+      SummaryH = 0;
+    }
+  }
+
+  if ((ItemCount > 0) && (TextH > 0)) {
     EFI_STRING_ID  SelPromptId;
     EFI_STRING_ID  SelHelpId;
     EFI_STRING_ID  SelTextTwoId;
@@ -2092,10 +3255,6 @@ DrawHelpContent (
     if (SelHelpId != 0) {
       EFI_STRING  HelpStr = HiiGetString (FormData->HiiHandle, SelHelpId, NULL);
       if (HelpStr != NULL) {
-        INTN  TextX  = HelpX + 20;
-        INTN  TextY  = HelpY + 76;
-        INTN  TextW  = HelpW - 40;
-        INTN  TextH  = (HelpDividerY - 8) - TextY;
         if ((TextW > 0) && (TextH > 0)) {
           FontDrawStringWrappedClipped (&mCanvas, TextX, TextY, TextW, TextH, HelpStr, LAYOUT_FONT_SCALE, COLOR_TEXT_SECONDARY);
         }
@@ -2104,11 +3263,14 @@ DrawHelpContent (
     }
   }
 
+  if (mShowSystemSummary && (SummaryH >= 40)) {
+    DrawSystemSummaryCard (TextX, SummaryY, TextW, SummaryH);
+  }
+
   if (HelpDividerY > HelpY + LAYOUT_BORDER_W) {
     CanvasFillRect (&mCanvas, HelpX + 20, HelpDividerY, HelpW - 40, 1, COLOR_BORDER);
   }
 }
-
 STATIC
 VOID
 RefreshFormSelection (
@@ -2219,9 +3381,10 @@ GuiRenderForm (
   UINTN                          ScrollOffset;
   UINTN                          MaxVisibleRows;
   CHAR16                         HeaderText[128];
-  CONST CHAR16                   *QLabels[3];
+  CONST CHAR16                   *QLabels[4];
   EFI_STRING                     FormTitle;
   BOOLEAN                        IsRootForm;
+  BOOLEAN                        IsFrontPage;
   INTN                           MainX;
   INTN                           MainY;
   INTN                           MainW;
@@ -2232,8 +3395,8 @@ GuiRenderForm (
   INTN                           HelpH;
   INTN                           QBtnW;
   INTN                           QBtnH;
-  INTN                           QBtnX[3];
-  INTN                           QBtnYPos[3];
+  INTN                           QBtnX[4];
+  INTN                           QBtnYPos[4];
   INTN                           HelpDividerY;
   GUI_INPUT_EVENT                Event;
   INTN                           MouseX;
@@ -2259,11 +3422,17 @@ GuiRenderForm (
   mChrome = GuiChromeRefresh ();
   QLabels[0] = mChrome->BackLabel;
   QLabels[1] = mChrome->DiscardLabel;
-  QLabels[2] = mChrome->SaveLabel;
+  QLabels[2] = mChrome->DefaultsLabel;
+  QLabels[3] = mChrome->SaveLabel;
 
   FormTitle  = (FormData->FormTitle != 0) ? HiiGetString (FormData->HiiHandle, FormData->FormTitle, NULL) : NULL;
+  IsFrontPage = CompareGuid (&FormData->FormSetGuid, &mFrontPageFormSetGuid);
   IsRootForm = ((FormTitle != NULL) && WideEqualsTrimmedNoCase (FormTitle, L"Front Page")) ||
                (CompareGuid (&FormData->FormSetGuid, &mFrontPageFormSetGuid) && (FormData->FormId == 0x1000));
+  mShowSystemSummary = IsFrontPage;
+  if (mShowSystemSummary) {
+    CollectSystemSummary ();
+  }
   if (IsRootForm) {
     //
     // Returning to the Front Page always starts a fresh trail rooted there.
@@ -2365,38 +3534,49 @@ GuiRenderForm (
     INTN          MaxLblW     = 0;
     INTN          InnerW      = HelpW - 40;
     INTN          Gap         = 10;
+    INTN          StackGap    = 8;
     INTN          MinQBtnY;
+    INTN          BtnMinW;
 
-    for (Idx = 0; Idx < 3; Idx++) {
+    for (Idx = 0; Idx < 4; Idx++) {
       INTN  LblW = FontMeasureString (QLabels[Idx], 1);
       if (LblW > MaxLblW) {
         MaxLblW = LblW;
       }
     }
+    BtnMinW = MaxLblW + 16;
 
     QBtnH = 42;
-    if (InnerW >= ((3 * (MaxLblW + 16)) + (2 * Gap))) {
-      QBtnW = (InnerW - (2 * Gap)) / 3;
-      for (Idx = 0; Idx < 3; Idx++) {
-        QBtnX[Idx]   = HelpX + 20 + (INTN)Idx * (QBtnW + Gap);
+    if (InnerW >= ((4 * BtnMinW) + (3 * Gap))) {
+      QBtnW = (InnerW - (3 * Gap)) / 4;
+      for (Idx = 0; Idx < 4; Idx++) {
+        QBtnX[Idx]    = HelpX + 20 + (INTN)Idx * (QBtnW + Gap);
         QBtnYPos[Idx] = HelpY + HelpH - 64;
       }
-    } else {
-      INTN  StackGap = 8;
-      INTN  TopY;
-      QBtnW = (InnerW > 40) ? InnerW : 40;
-      TopY  = HelpY + HelpH - 16 - ((3 * QBtnH) + (2 * StackGap));
+    } else if (InnerW >= ((2 * BtnMinW) + Gap)) {
+      INTN  TopY = HelpY + HelpH - 16 - ((2 * QBtnH) + StackGap);
       if (TopY < (HelpY + 96)) {
         TopY = HelpY + 96;
       }
-      for (Idx = 0; Idx < 3; Idx++) {
-        QBtnX[Idx]   = HelpX + 20;
+      QBtnW = (InnerW - Gap) / 2;
+      for (Idx = 0; Idx < 4; Idx++) {
+        QBtnX[Idx]    = HelpX + 20 + (INTN)(Idx % 2) * (QBtnW + Gap);
+        QBtnYPos[Idx] = TopY + (INTN)(Idx / 2) * (QBtnH + StackGap);
+      }
+    } else {
+      INTN  TopY = HelpY + HelpH - 16 - ((4 * QBtnH) + (3 * StackGap));
+      if (TopY < (HelpY + 96)) {
+        TopY = HelpY + 96;
+      }
+      QBtnW = (InnerW > 40) ? InnerW : 40;
+      for (Idx = 0; Idx < 4; Idx++) {
+        QBtnX[Idx]    = HelpX + 20;
         QBtnYPos[Idx] = TopY + (INTN)Idx * (QBtnH + StackGap);
       }
     }
 
     MinQBtnY = QBtnYPos[0];
-    for (Idx = 1; Idx < 3; Idx++) {
+    for (Idx = 1; Idx < 4; Idx++) {
       if (QBtnYPos[Idx] < MinQBtnY) {
         MinQBtnY = QBtnYPos[Idx];
       }
@@ -2535,12 +3715,12 @@ GuiRenderForm (
 
         // Quick Action Buttons in Right Panel
         {
-          for (Idx = 0; Idx < 3; Idx++) {
-            EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Bg     = (Idx == 2) ? COLOR_ACCENT : COLOR_BG_ROW_HOVER;
+          for (Idx = 0; Idx < 4; Idx++) {
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Bg     = (Idx == 3) ? COLOR_ACCENT : COLOR_BG_ROW_HOVER;
             EFI_GRAPHICS_OUTPUT_BLT_PIXEL  TxtCol = (Idx == 0 && IsRootForm) ? COLOR_TEXT_DIM : COLOR_TEXT_PRIMARY;
 
             CanvasFillRect (&mCanvas, QBtnX[Idx], QBtnYPos[Idx], QBtnW, QBtnH, Bg);
-            if (Idx != 2) {
+            if (Idx != 3) {
               CanvasDrawBorder (&mCanvas, QBtnX[Idx], QBtnYPos[Idx], QBtnW, QBtnH, 1, COLOR_BORDER);
             }
             DrawCenteredClipped (QBtnX[Idx], QBtnYPos[Idx], QBtnW, QBtnH, QLabels[Idx], TxtCol);
@@ -2567,7 +3747,41 @@ GuiRenderForm (
       }
 
       InputWaitEvent (&Event);
-      if ((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) {
+      if (Event.Type == GuiInputF12) {
+        HandleScreenshotEvent ();
+        NeedFullRedraw = TRUE;
+        continue;
+      } else if (Event.Type == GuiInputF9) {
+        if (ConfirmLoadDefaults ()) {
+          if (FormTitle != NULL) {
+            FreePool (FormTitle);
+          }
+          mFormModified                     = FALSE;
+          UserInputData->SelectedStatement  = NULL;
+          UserInputData->Action             = BROWSER_ACTION_DEFAULT;
+          UserInputData->DefaultId          = EFI_HII_DEFAULT_CLASS_STANDARD;
+          return EFI_SUCCESS;
+        }
+        NeedFullRedraw = TRUE;
+        continue;
+      } else if ((Event.Type == GuiInputSearch) ||
+                 ((Event.Type == GuiInputChar) && (Event.Char == L'/')))
+      {
+        UINTN  SearchChosen = Selected;
+        if (RunSearchModal (FormData, Items, ItemCount, &SearchChosen)) {
+          if ((SearchChosen < ItemCount) && IsStatementSelectable (Items[SearchChosen])) {
+            Selected = SearchChosen;
+            if (Selected < ScrollOffset) {
+              ScrollOffset = Selected;
+            }
+            if (Selected >= (ScrollOffset + MaxVisibleRows)) {
+              ScrollOffset = Selected - MaxVisibleRows + 1;
+            }
+          }
+        }
+        NeedFullRedraw = TRUE;
+        continue;
+      } else if ((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) {
         UINTN  NewSel = FindNextSelectable (Items, ItemCount, Selected, -1);
         if (NewSel != Selected) {
           UINTN  OldSelected = Selected;
@@ -2726,7 +3940,7 @@ GuiRenderForm (
           BOOLEAN  QuickHandled = FALSE;
 
           // Check Right-Panel Quick Action Buttons first
-          for (Idx = 0; Idx < 3; Idx++) {
+          for (Idx = 0; Idx < 4; Idx++) {
             if ((Event.MouseX >= QBtnX[Idx]) && (Event.MouseX < (QBtnX[Idx] + QBtnW)) &&
                 (Event.MouseY >= QBtnYPos[Idx]) && (Event.MouseY < (QBtnYPos[Idx] + QBtnH)))
             {
@@ -2754,6 +3968,18 @@ GuiRenderForm (
                   }
                   mFormModified = FALSE;
                   UserInputData->Action = BROWSER_ACTION_EXIT;
+                  return EFI_SUCCESS;
+                }
+                NeedFullRedraw = TRUE;
+              } else if (Idx == 2) {
+                if (ConfirmLoadDefaults ()) {
+                  if (FormTitle != NULL) {
+                    FreePool (FormTitle);
+                  }
+                  mFormModified                    = FALSE;
+                  UserInputData->SelectedStatement = NULL;
+                  UserInputData->Action            = BROWSER_ACTION_DEFAULT;
+                  UserInputData->DefaultId         = EFI_HII_DEFAULT_CLASS_STANDARD;
                   return EFI_SUCCESS;
                 }
                 NeedFullRedraw = TRUE;
@@ -2930,7 +4156,8 @@ GuiExitDisplay (
   VOID
   )
 {
-  mBreadcrumbCount = 0;
+  mBreadcrumbCount   = 0;
+  mShowSystemSummary = FALSE;
   if (mCanvasReady) {
     CanvasClear (&mCanvas, GUI_RGB (0, 0, 0));
     CanvasPresent (&mCanvas);

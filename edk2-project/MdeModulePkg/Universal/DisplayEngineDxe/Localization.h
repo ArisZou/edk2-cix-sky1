@@ -48,6 +48,29 @@ typedef struct {
   CONST CHAR16  *ConfirmSaveChoice;
   CONST CHAR16  *ConfirmDiscardChoice;
   CONST CHAR16  *ConfirmCancelChoice;
+  CONST CHAR16  *DefaultsLabel;
+  CONST CHAR16  *DefaultsModalTitle;
+  CONST CHAR16  *DefaultsModalMsg;
+  CONST CHAR16  *DefaultsBtn;
+  CONST CHAR16  *ScreenshotSavedPrefix;
+  CONST CHAR16  *ScreenshotError;
+  CONST CHAR16  *SearchTitle;
+  CONST CHAR16  *SearchPlaceholder;
+  CONST CHAR16  *SearchHint;
+  CONST CHAR16  *SearchNoResults;
+  CONST CHAR16  *SummaryTitle;
+  CONST CHAR16  *SummaryCpu;
+  CONST CHAR16  *SummaryBoard;
+  CONST CHAR16  *SummaryRam;
+  CONST CHAR16  *SummaryBios;
+  CONST CHAR16  *SummaryStorage;
+  CONST CHAR16  *SummaryNetwork;
+  CONST CHAR16  *SummaryLanguage;
+  CONST CHAR16  *SummarySecureBoot;
+  CONST CHAR16  *ValueUnknown;
+  CONST CHAR16  *ValueNone;
+  CONST CHAR16  *ValueEnabled;
+  CONST CHAR16  *ValueDisabled;
 } GUI_CHROME_STRINGS;
 
 /**

@@ -143,11 +143,13 @@ InputWaitEvent (
   Event->Type   = GuiInputNone;
   Event->MouseX = mMouseX;
   Event->MouseY = mMouseY;
+  Event->Char   = 0;
 
   while (TRUE) {
     if (gST->ConIn != NULL) {
       Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
       if (!EFI_ERROR (Status)) {
+        Event->Char = Key.UnicodeChar;
         if (Key.ScanCode == SCAN_UP) {
           Event->Type = GuiInputUp;
           return;
@@ -169,13 +171,26 @@ InputWaitEvent (
         } else if (Key.ScanCode == SCAN_ESC) {
           Event->Type = GuiInputEsc;
           return;
+        } else if (Key.ScanCode == SCAN_F9) {
+          Event->Type = GuiInputF9;
+          return;
         } else if (Key.ScanCode == SCAN_F10) {
           Event->Type = GuiInputF10;
+          return;
+        } else if (Key.ScanCode == SCAN_F12) {
+          Event->Type = GuiInputF12;
+          return;
+        } else if (Key.UnicodeChar == 0x0006) {
+          Event->Type = GuiInputSearch;
           return;
         } else if ((Key.UnicodeChar == CHAR_BACKSPACE) || (Key.UnicodeChar == 0x007F)) {
           Event->Type = GuiInputBack;
           return;
-        } else if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == L' ')) {
+        } else if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN) {
+          Event->Type = GuiInputEnter;
+          return;
+        } else if (Key.UnicodeChar == L' ') {
+          Event->Char = L' ';
           Event->Type = GuiInputEnter;
           return;
         } else if ((Key.UnicodeChar == L'+') || (Key.UnicodeChar == L'=')) {
@@ -183,6 +198,11 @@ InputWaitEvent (
           return;
         } else if ((Key.UnicodeChar == L'-') || (Key.UnicodeChar == L'_')) {
           Event->Type = GuiInputMinus;
+          return;
+        } else if ((Key.UnicodeChar >= 0x0020) && (Key.UnicodeChar <= 0x00FF) &&
+                   (Key.UnicodeChar != 0x007F) && (Key.UnicodeChar != 0x00A0))
+        {
+          Event->Type = GuiInputChar;
           return;
         }
       }

@@ -6,8 +6,12 @@
 
 #include "Canvas.h"
 #include "Theme.h"
+#include <Protocol/SimpleFileSystem.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/DevicePath.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
 #define CURSOR_BOX_X_PAD  2
@@ -467,4 +471,366 @@ CanvasPresentRect (
                         PresentHeight,
                         Canvas->Width * sizeof (EFI_GRAPHICS_OUTPUT_BLT_PIXEL)
                         );
+}
+
+#pragma pack(1)
+typedef struct {
+  UINT16    Type;
+  UINT32    Size;
+  UINT16    Reserved1;
+  UINT16    Reserved2;
+  UINT32    OffBits;
+} GUI_BMP_FILE_HEADER;
+
+typedef struct {
+  UINT32    Size;
+  INT32     Width;
+  INT32     Height;
+  UINT16    Planes;
+  UINT16    BitCount;
+  UINT32    Compression;
+  UINT32    SizeImage;
+  INT32     XPelsPerMeter;
+  INT32     YPelsPerMeter;
+  UINT32    ClrUsed;
+  UINT32    ClrImportant;
+} GUI_BMP_INFO_HEADER;
+#pragma pack()
+
+STATIC
+BOOLEAN
+IsUsbOrRemovableVolume (
+  IN EFI_HANDLE  Handle
+  )
+{
+  EFI_BLOCK_IO_PROTOCOL     *BlockIo;
+  EFI_DEVICE_PATH_PROTOCOL  *Node;
+  UINT16                    NodeLen;
+
+  BlockIo = NULL;
+  if (!EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) &&
+      (BlockIo != NULL) && (BlockIo->Media != NULL) && BlockIo->Media->RemovableMedia)
+  {
+    return TRUE;
+  }
+
+  Node = NULL;
+  if (EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiDevicePathProtocolGuid, (VOID **)&Node)) || (Node == NULL)) {
+    return FALSE;
+  }
+
+  while (Node->Type != END_DEVICE_PATH_TYPE) {
+    NodeLen = (UINT16)(Node->Length[0] | ((UINT16)Node->Length[1] << 8));
+    if (NodeLen < sizeof (EFI_DEVICE_PATH_PROTOCOL)) {
+      break;
+    }
+
+    if ((Node->Type == MESSAGING_DEVICE_PATH) &&
+        ((Node->SubType == MSG_USB_DP) || (Node->SubType == MSG_USB_CLASS_DP) || (Node->SubType == MSG_USB_WWID_DP)))
+    {
+      return TRUE;
+    }
+
+    Node = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)Node + NodeLen);
+  }
+
+  return FALSE;
+}
+
+STATIC
+EFI_STATUS
+WriteAll (
+  IN EFI_FILE_PROTOCOL  *File,
+  IN CONST VOID         *Buffer,
+  IN UINTN              Size
+  )
+{
+  EFI_STATUS  Status;
+  UINTN       Written;
+
+  if (Size == 0) {
+    return EFI_SUCCESS;
+  }
+
+  Written = Size;
+  Status  = File->Write (File, &Written, (VOID *)Buffer);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  if (Written != Size) {
+    return EFI_DEVICE_ERROR;
+  }
+
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+WriteScreenshotBmp (
+  IN GUI_CANVAS         *Canvas,
+  IN EFI_FILE_PROTOCOL  *File
+  )
+{
+  GUI_BMP_FILE_HEADER  FileHeader;
+  GUI_BMP_INFO_HEADER  InfoHeader;
+  EFI_STATUS           Status;
+  UINT64               RowSize64;
+  UINT64               ImageSize64;
+  UINTN                RowSize;
+  UINTN                RowsPerChunk;
+  UINTN                RowBase;
+  UINTN                RowCount;
+  UINTN                Row;
+  UINTN                Col;
+  UINT8                *RowBuffer;
+
+  if ((Canvas == NULL) || (Canvas->BackBuffer == NULL) || (File == NULL) ||
+      (Canvas->Width == 0) || (Canvas->Height == 0) ||
+      (Canvas->Width > 0x7FFFFFFF) || (Canvas->Height > 0x7FFFFFFF))
+  {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  RowSize64 = (((UINT64)Canvas->Width * 3) + 3) & ~((UINT64)3);
+  if ((RowSize64 == 0) || (RowSize64 > MAX_UINT32) ||
+      (Canvas->Height > (MAX_UINT32 - sizeof (GUI_BMP_FILE_HEADER) - sizeof (GUI_BMP_INFO_HEADER)) / RowSize64))
+  {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  ImageSize64 = RowSize64 * Canvas->Height;
+  RowSize     = (UINTN)RowSize64;
+
+  ZeroMem (&FileHeader, sizeof (FileHeader));
+  ZeroMem (&InfoHeader, sizeof (InfoHeader));
+  FileHeader.Type      = 0x4D42;
+  FileHeader.Size      = (UINT32)(sizeof (FileHeader) + sizeof (InfoHeader) + ImageSize64);
+  FileHeader.OffBits   = (UINT32)(sizeof (FileHeader) + sizeof (InfoHeader));
+  InfoHeader.Size      = sizeof (InfoHeader);
+  InfoHeader.Width     = (INT32)Canvas->Width;
+  InfoHeader.Height    = (INT32)Canvas->Height;
+  InfoHeader.Planes    = 1;
+  InfoHeader.BitCount  = 24;
+  InfoHeader.SizeImage = (UINT32)ImageSize64;
+
+  Status = WriteAll (File, &FileHeader, sizeof (FileHeader));
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+  Status = WriteAll (File, &InfoHeader, sizeof (InfoHeader));
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  RowsPerChunk = 262144 / RowSize;
+  if (RowsPerChunk < 1) {
+    RowsPerChunk = 1;
+  }
+  if (RowsPerChunk > Canvas->Height) {
+    RowsPerChunk = Canvas->Height;
+  }
+  if ((RowsPerChunk > MAX_UINTN / RowSize) ||
+      (RowSize * RowsPerChunk > MAX_UINTN))
+  {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  RowBuffer = AllocateZeroPool (RowSize * RowsPerChunk);
+  if (RowBuffer == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  Status = EFI_SUCCESS;
+  for (RowBase = 0; RowBase < Canvas->Height; RowBase += RowsPerChunk) {
+    RowCount = Canvas->Height - RowBase;
+    if (RowCount > RowsPerChunk) {
+      RowCount = RowsPerChunk;
+    }
+
+    for (Row = 0; Row < RowCount; Row++) {
+      UINTN                          SrcY = Canvas->Height - 1 - (RowBase + Row);
+      UINT8                          *Dst = RowBuffer + (Row * RowSize);
+      EFI_GRAPHICS_OUTPUT_BLT_PIXEL  *Src = Canvas->BackBuffer + (SrcY * Canvas->Width);
+
+      for (Col = 0; Col < Canvas->Width; Col++) {
+        Dst[(Col * 3) + 0] = Src[Col].Blue;
+        Dst[(Col * 3) + 1] = Src[Col].Green;
+        Dst[(Col * 3) + 2] = Src[Col].Red;
+      }
+    }
+
+    Status = WriteAll (File, RowBuffer, RowSize * RowCount);
+    if (EFI_ERROR (Status)) {
+      break;
+    }
+  }
+
+  FreePool (RowBuffer);
+  return Status;
+}
+
+STATIC
+EFI_STATUS
+TrySaveScreenshotToVolume (
+  IN  EFI_HANDLE  Handle,
+  IN  GUI_CANVAS  *Canvas,
+  OUT CHAR16      *FileName,
+  IN  UINTN       FileNameChars
+  )
+{
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Sfs;
+  EFI_BLOCK_IO_PROTOCOL            *BlockIo;
+  EFI_FILE_PROTOCOL                *Root;
+  EFI_FILE_PROTOCOL                *File;
+  EFI_FILE_PROTOCOL                *Test;
+  EFI_STATUS                       Status;
+  CHAR16                           Candidate[32];
+  UINTN                            Index;
+  BOOLEAN                          Found;
+  BOOLEAN                          Created;
+
+  Sfs     = NULL;
+  BlockIo = NULL;
+  Root    = NULL;
+  File    = NULL;
+  Status  = gBS->HandleProtocol (Handle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Sfs);
+  if (EFI_ERROR (Status) || (Sfs == NULL)) {
+    return EFI_UNSUPPORTED;
+  }
+
+  if (!EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo)) &&
+      (BlockIo != NULL) && (BlockIo->Media != NULL))
+  {
+    if (!BlockIo->Media->MediaPresent) {
+      return EFI_NO_MEDIA;
+    }
+    if (BlockIo->Media->ReadOnly) {
+      return EFI_WRITE_PROTECTED;
+    }
+  }
+
+  Status = Sfs->OpenVolume (Sfs, &Root);
+  if (EFI_ERROR (Status) || (Root == NULL)) {
+    return Status;
+  }
+
+  Found = FALSE;
+  Index = 1;
+  for ( ; Index <= 9999; Index++) {
+    Test = NULL;
+    UnicodeSPrint (Candidate, sizeof (Candidate), L"uefi-%03u.bmp", (UINT32)Index);
+    Status = Root->Open (Root, &Test, Candidate, EFI_FILE_MODE_READ, 0);
+    if (!EFI_ERROR (Status)) {
+      if (Test != NULL) {
+        Test->Close (Test);
+      }
+      continue;
+    }
+    if (Status == EFI_NOT_FOUND) {
+      Found = TRUE;
+      break;
+    }
+    break;
+  }
+
+  if (!Found) {
+    Root->Close (Root);
+    return (Index > 9999) ? EFI_OUT_OF_RESOURCES : Status;
+  }
+
+  File    = NULL;
+  Created = FALSE;
+  Status  = Root->Open (
+                     Root,
+                     &File,
+                     Candidate,
+                     EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
+                     EFI_FILE_ARCHIVE
+                     );
+  if (EFI_ERROR (Status) || (File == NULL)) {
+    Root->Close (Root);
+    return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
+  }
+  Created = TRUE;
+
+  Status = WriteScreenshotBmp (Canvas, File);
+  if (!EFI_ERROR (Status)) {
+    Status = File->Flush (File);
+  }
+  if (EFI_ERROR (Status)) {
+    if (Created) {
+      File->Delete (File);
+    }
+    Root->Close (Root);
+    return Status;
+  }
+
+  Status = File->Close (File);
+  Root->Close (Root);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if ((FileName != NULL) && (FileNameChars > 0)) {
+    UnicodeSPrint (FileName, FileNameChars * sizeof (CHAR16), L"%s", Candidate);
+  }
+
+  return EFI_SUCCESS;
+}
+
+EFI_STATUS
+CanvasSaveScreenshot (
+  IN OUT GUI_CANVAS  *Canvas,
+  OUT CHAR16         *FileName,
+  IN UINTN           FileNameChars
+  )
+{
+  EFI_STATUS  Status;
+  EFI_STATUS  LastStatus;
+  EFI_HANDLE  *Handles;
+  UINTN       HandleCount;
+  UINTN       Pass;
+  UINTN       Idx;
+
+  if ((Canvas == NULL) || (Canvas->BackBuffer == NULL) ||
+      (Canvas->Width == 0) || (Canvas->Height == 0))
+  {
+    return EFI_INVALID_PARAMETER;
+  }
+  if ((FileName != NULL) && (FileNameChars > 0)) {
+    FileName[0] = L'\0';
+  }
+
+  Handles      = NULL;
+  HandleCount  = 0;
+  LastStatus   = EFI_NOT_FOUND;
+  Status       = gBS->LocateHandleBuffer (
+                        ByProtocol,
+                        &gEfiSimpleFileSystemProtocolGuid,
+                        NULL,
+                        &HandleCount,
+                        &Handles
+                        );
+  if (EFI_ERROR (Status) || (Handles == NULL)) {
+    return EFI_NOT_FOUND;
+  }
+
+  for (Pass = 0; Pass < 2; Pass++) {
+    for (Idx = 0; Idx < HandleCount; Idx++) {
+      BOOLEAN  Preferred = IsUsbOrRemovableVolume (Handles[Idx]);
+      if ((Pass == 0) != Preferred) {
+        continue;
+      }
+
+      Status = TrySaveScreenshotToVolume (Handles[Idx], Canvas, FileName, FileNameChars);
+      if (!EFI_ERROR (Status)) {
+        FreePool (Handles);
+        return EFI_SUCCESS;
+      }
+      LastStatus = Status;
+    }
+  }
+
+  FreePool (Handles);
+  return EFI_ERROR (LastStatus) ? LastStatus : EFI_NOT_FOUND;
 }

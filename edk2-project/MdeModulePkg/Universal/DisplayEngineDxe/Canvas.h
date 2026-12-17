@@ -123,4 +123,11 @@ CanvasPresentRect (
   IN INTN        H
   );
 
+EFI_STATUS
+CanvasSaveScreenshot (
+  IN OUT GUI_CANVAS  *Canvas,
+  OUT CHAR16         *FileName,
+  IN UINTN           FileNameChars
+  );
+
 #endif

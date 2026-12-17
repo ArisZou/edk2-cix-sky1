@@ -27,13 +27,18 @@ typedef enum {
   GuiInputWheelUp,
   GuiInputWheelDown,
   GuiInputPlus,
-  GuiInputMinus
+  GuiInputMinus,
+  GuiInputF9,
+  GuiInputF12,
+  GuiInputSearch,
+  GuiInputChar
 } GUI_INPUT_TYPE;
 
 typedef struct {
   GUI_INPUT_TYPE  Type;
   INTN            MouseX;
   INTN            MouseY;
+  CHAR16          Char;
 } GUI_INPUT_EVENT;
 
 VOID
