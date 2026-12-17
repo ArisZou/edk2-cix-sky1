@@ -35,6 +35,7 @@ STATIC BOOLEAN     mFormModified = FALSE;
 #define MAX_BREADCRUMBS  12
 
 typedef struct {
+  EFI_GUID        FormSetGuid;
   EFI_HII_HANDLE  HiiHandle;
   UINT16          FormId;
   CHAR16          Title[128];
@@ -42,6 +43,10 @@ typedef struct {
 
 STATIC GUI_BREADCRUMB  mBreadcrumbs[MAX_BREADCRUMBS];
 STATIC UINTN           mBreadcrumbCount = 0;
+
+STATIC CONST EFI_GUID  mFrontPageFormSetGuid = {
+  0x9e0c30bc, 0x3f06, 0x4ba6, { 0x82, 0x88, 0x09, 0x17, 0x9b, 0x85, 0x5d, 0xbe }
+};
 
 STATIC
 VOID
@@ -56,26 +61,57 @@ DrawStringEllipsis (
   );
 
 STATIC
+BOOLEAN
+BreadcrumbMatchesForm (
+  IN CONST GUI_BREADCRUMB           *Entry,
+  IN CONST FORM_DISPLAY_ENGINE_FORM *FormData
+  )
+{
+  if (Entry->FormId != FormData->FormId) {
+    return FALSE;
+  }
+
+  if (CompareGuid (&Entry->FormSetGuid, &FormData->FormSetGuid)) {
+    return TRUE;
+  }
+
+  //
+  // Fall back to the HII handle when a FormSet did not provide a GUID.
+  // This also keeps refreshes from duplicating an entry if the FormSet GUID
+  // is regenerated while the HII handle stays the same.
+  //
+  if (IsZeroGuid (&Entry->FormSetGuid) || IsZeroGuid (&FormData->FormSetGuid)) {
+    return (Entry->HiiHandle == FormData->HiiHandle);
+  }
+
+  return FALSE;
+}
+
+STATIC
 VOID
 UpdateBreadcrumbTrail (
   IN FORM_DISPLAY_ENGINE_FORM  *FormData,
   IN CONST CHAR16              *Title
   )
 {
-  UINTN         Idx;
-  UINTN         Match;
+  UINTN           Idx;
+  UINTN           Match;
   GUI_BREADCRUMB  *Entry;
 
   Match = MAX_UINTN;
   for (Idx = 0; Idx < mBreadcrumbCount; Idx++) {
-    if ((mBreadcrumbs[Idx].HiiHandle == FormData->HiiHandle) &&
-        (mBreadcrumbs[Idx].FormId == FormData->FormId))
-    {
+    if (BreadcrumbMatchesForm (&mBreadcrumbs[Idx], FormData)) {
       Match = Idx;
+      break;
     }
   }
 
   if (Match != MAX_UINTN) {
+    //
+    // The form is already on the trail (a refresh, language switch, or
+    // navigation back to an ancestor). Unwind to it and refresh its title
+    // instead of pushing a duplicate entry.
+    //
     mBreadcrumbCount = Match + 1;
   } else {
     if (mBreadcrumbCount >= MAX_BREADCRUMBS) {
@@ -88,9 +124,25 @@ UpdateBreadcrumbTrail (
   }
 
   Entry = &mBreadcrumbs[mBreadcrumbCount - 1];
+  CopyGuid (&Entry->FormSetGuid, &FormData->FormSetGuid);
   Entry->HiiHandle = FormData->HiiHandle;
   Entry->FormId    = FormData->FormId;
   UnicodeSPrint (Entry->Title, sizeof (Entry->Title), L"%s", (Title != NULL) ? Title : L"UEFI Setup");
+}
+
+STATIC
+VOID
+PopBreadcrumb (
+  IN FORM_DISPLAY_ENGINE_FORM  *FormData
+  )
+{
+  if ((mBreadcrumbCount == 0) ||
+      !BreadcrumbMatchesForm (&mBreadcrumbs[mBreadcrumbCount - 1], FormData))
+  {
+    return;
+  }
+
+  mBreadcrumbCount--;
 }
 
 STATIC
@@ -2210,7 +2262,14 @@ GuiRenderForm (
   QLabels[2] = mChrome->SaveLabel;
 
   FormTitle  = (FormData->FormTitle != 0) ? HiiGetString (FormData->HiiHandle, FormData->FormTitle, NULL) : NULL;
-  IsRootForm = (FormTitle != NULL) && WideEqualsTrimmedNoCase (FormTitle, L"Front Page");
+  IsRootForm = ((FormTitle != NULL) && WideEqualsTrimmedNoCase (FormTitle, L"Front Page")) ||
+               (CompareGuid (&FormData->FormSetGuid, &mFrontPageFormSetGuid) && (FormData->FormId == 0x1000));
+  if (IsRootForm) {
+    //
+    // Returning to the Front Page always starts a fresh trail rooted there.
+    //
+    mBreadcrumbCount = 0;
+  }
   UpdateBreadcrumbTrail (FormData, FormTitle);
   if (FormData->SettingChangedFlag) {
     mFormModified = TRUE;
@@ -2826,6 +2885,7 @@ GuiRenderForm (
         }
       } else if ((Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
         if (!IsRootForm) {
+          PopBreadcrumb (FormData);
           if (FormTitle != NULL) {
             FreePool (FormTitle);
           }
@@ -2870,6 +2930,7 @@ GuiExitDisplay (
   VOID
   )
 {
+  mBreadcrumbCount = 0;
   if (mCanvasReady) {
     CanvasClear (&mCanvas, GUI_RGB (0, 0, 0));
     CanvasPresent (&mCanvas);
