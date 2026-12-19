@@ -32,8 +32,7 @@ index ef74d4ce..4e1b0631 100644
    }
    Local0 = HW_MUTEX_MAX_TIMEOUT_RETRY
    While((GMTX(Arg0) == Arg1) && Local0){
--    SMTX(Arg0,Arg1)
-+    SMTX(Arg0,0)
+     SMTX(Arg0,Arg1)
 +    if (GMTX(Arg0) != Arg1){
 +      Break
 +    }
