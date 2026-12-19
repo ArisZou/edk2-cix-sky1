@@ -709,6 +709,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
                                              #language it-IT "Modalità automatica"
                                              #language pt-PT "Modo automático"
 #string STR_PERF_MODE                                #language en-US  "Performance Mode"
+#string STR_MANUAL_MODE                              #language en-US  "Manual Mode"
                                              #language fr-FR "Mode performance"
                                              #language de-DE "Leistungsmodus"
                                              #language es-ES "Modo de rendimiento"
@@ -1128,7 +1129,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
                                              #language it-IT "Error: Invalid PMCF header or checksum mismatch; flash was not modified."
                                              #language pt-PT "Error: Invalid PMCF header or checksum mismatch; flash was not modified."
 
-#string STR_MANUAL_FAN_DUTY_PROMPT                   #language en-US  "Manual Fan Duty (%, 0 = Auto)"
+#string STR_MANUAL_FAN_DUTY_PROMPT                   #language en-US  "Manual Fan Duty (%)"
                                              #language fr-FR "Vitesse manuelle du ventilateur (%, 0 = auto)"
                                              #language de-DE "Manuelle Lüfterdrehzahl (%, 0 = Auto)"
                                              #language es-ES "Velocidad manual del ventilador (%, 0 = auto)"

@@ -126,7 +126,7 @@ PatchSsdtFanDutyTable (
   UINT32                       Idx;
   BOOLEAN                      Patched = FALSE;
 
-  if ((Table == NULL) || (Table->Length < sizeof (EFI_ACPI_DESCRIPTION_HEADER) + 7)) {
+  if ((Table == NULL) || (Duty < 1) || (Duty > 100) || (Table->Length < sizeof (EFI_ACPI_DESCRIPTION_HEADER) + 7)) {
     return;
   }
 
@@ -160,6 +160,37 @@ PatchSsdtFanDutyTable (
   }
 }
 
+STATIC UINT8
+GetActiveSsdtFanDuty (
+  VOID
+  )
+{
+  EFI_STATUS           Status;
+  UINTN                VarSize;
+  PLATFORM_SETUP_DATA  PlatformSetupVar;
+  UINT8                Duty;
+
+  ZeroMem (&PlatformSetupVar, sizeof (PlatformSetupVar));
+  VarSize = sizeof (PLATFORM_SETUP_DATA);
+  Status  = gRT->GetVariable (
+                   PLATFORM_SETUP_VAR,
+                   &gPlatformSetupVariableGuid,
+                   NULL,
+                   &VarSize,
+                   &PlatformSetupVar
+                   );
+  if (EFI_ERROR (Status) || (PlatformSetupVar.EcFanMode != 2)) {
+    return 0xFE;
+  }
+
+  Duty = GetManualFanDutySetting ();
+  if (Duty < 10) {
+    Duty = 10;
+  }
+
+  return Duty;
+}
+
 STATIC EFI_STATUS
 EFIAPI
 OnAcpiTableNotify (
@@ -168,7 +199,7 @@ OnAcpiTableNotify (
   IN UINTN                   TableKey
   )
 {
-  PatchSsdtFanDutyTable (Table, GetManualFanDutySetting ());
+  PatchSsdtFanDutyTable (Table, GetActiveSsdtFanDuty ());
   return EFI_SUCCESS;
 }
 
@@ -192,7 +223,7 @@ AcpiSdtReadyNotify (
     return;
   }
 
-  Duty = GetManualFanDutySetting ();
+  Duty = GetActiveSsdtFanDuty ();
   for (Index = 0; ; Index++) {
     Status = AcpiSdt->GetAcpiTable (Index, &Table, &Version, &TableKey);
     if (EFI_ERROR (Status)) {
@@ -229,9 +260,20 @@ InitEcDefaultSetting (
 
   ZeroMem (&Params, sizeof (Params));
 
-  {
-    UINT8  ManualDuty = GetManualFanDutySetting ();
-    if ((ManualDuty >= 1) && (ManualDuty <= 100)) {
+  switch (ConfigData->PlatConfig->EcFanMode) {
+    case 0: // auto mode
+      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_AUTO;
+      break;
+    case 1: // performance mode
+      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_PERF;
+      break;
+    case 2: // manual mode
+    {
+      UINT8  ManualDuty = GetManualFanDutySetting ();
+      if (ManualDuty < 10) {
+        ManualDuty = 10;
+      }
+
       Params.ThermalAutoFanCtl.FanAutoFlg = 0; // manual mode
       Status = Ec->Transfer (Ec, EC_COMMAND_SET_THERMAL_AUTO_FAN_CTL, &Params, NULL);
       DEBUG ((DEBUG_INFO, "EC Set Manual Fan mode Status:%r\n", Status));
@@ -244,15 +286,6 @@ InitEcDefaultSetting (
       DEBUG ((DEBUG_INFO, "EC Set Manual Fan Duty %u%% Status:%r\n", ManualDuty, Status));
       return;
     }
-  }
-
-  switch (ConfigData->PlatConfig->EcFanMode) {
-    case 0: // auto mode
-      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_AUTO;
-      break;
-    case 1: // performance mode
-      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_PERF;
-      break;
     default:
       DEBUG ((DEBUG_INFO, "Undefined EC fan mode! mode=%d \n", ConfigData->PlatConfig->EcFanMode));
       return;
