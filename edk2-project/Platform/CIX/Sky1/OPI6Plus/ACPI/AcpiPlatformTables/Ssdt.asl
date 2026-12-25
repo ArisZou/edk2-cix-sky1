@@ -1405,7 +1405,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                         AddressingMode7Bit, "\\_SB.I2C7",
                         0x00, ResourceConsumer, , Exclusive,
                         )
-                    GpioInt (Level, ActiveLow, Exclusive, PullUp, 0x0000,
+                    GpioInt (Level, ActiveLow, Shared, PullUp, 0x0000,
                         "\\_SB.GPI4", 0x00, ResourceConsumer, ,
                         )
                         {   // Pin list
@@ -1628,7 +1628,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                         AddressingMode7Bit, "\\_SB.I2C7",
                         0x00, ResourceConsumer, , Exclusive,
                         )
-                    GpioInt (Level, ActiveLow, Exclusive, PullUp, 0x0000,
+                    GpioInt (Level, ActiveLow, Shared, PullUp, 0x0000,
                         "\\_SB.GPI4", 0x00, ResourceConsumer, ,
                         )
                         {   // Pin list
