@@ -7,11 +7,13 @@ Generated from the FormSets actually compiled into the Orange Pi 6 Plus build
 
 * `PACKAGES_PATH` order (from `scripts/build.py`) is:
   `edk2-project : edk2 : edk2-platforms : edk2-non-osi : edk2-platforms/Silicon/Intel`.
-  Therefore `Platform/CIX/Sky1/Drivers/SetupManagerDxe` resolves to the
-  `edk2-project/` copy, while `Library/DeviceManagerUiLib` and
-  `Drivers/SeConfigUpdateDxe` resolve to the `edk2-platforms/` copies.
+  Therefore `Platform/CIX/Sky1/Drivers/SetupManagerDxe` and the UI override
+  packages (`DisplayEngineDxe`, `UiApp`, `BootManagerUiLib`,
+  `BootMaintenanceManagerUiLib`) resolve to the `edk2-project/` copies, while
+  `Library/DeviceManagerUiLib` and `Drivers/SeConfigUpdateDxe` resolve to the
+  `edk2-platforms/` copies.
 * Relevant OPI6Plus build defines:
-  * `TOKEN_SETUP_SUPPORT = TRUE` (CIX System Manager + CIX Device Manager UI)
+  * `TOKEN_SETUP_SUPPORT = TRUE` (Hardware & Tuning + CIX Device Manager UI)
   * `SECURE_BOOT_ENABLE = TRUE` (Secure Boot Configuration FormSet)
   * `SE_CONFIG_UPDATE_SUPPORT = TRUE` (private SE Configuration FormSet)
   * `TOKEN_CONSOLE_PREF_SUPPORT = FALSE`, `TOKEN_RAM_DISK_SUPPORT = FALSE`,
@@ -29,14 +31,14 @@ Generated from the FormSets actually compiled into the Orange Pi 6 Plus build
 
 | FormSet title | Source `.vfr` | Class GUID | Listed from |
 |---|---|---|---|
-| Front Page | `edk2/MdeModulePkg/Application/UiApp/FrontPageVfr.Vfr` | itself (`gEfiIfrFrontPageGuid` form-set GUID `9e0c30bc-...`) | UiApp boot menu |
-| Boot Manager | `edk2/MdeModulePkg/Library/BootManagerUiLib/BootManagerVfr.Vfr` | `gEfiIfrFrontPageGuid` | Front Page third-party list |
-| Boot Maintenance Manager | `edk2/MdeModulePkg/Library/BootMaintenanceManagerUiLib/BootMaintenanceManager.vfr` | `gEfiIfrFrontPageGuid` | Front Page third-party list |
+| Front Page | `edk2-project/MdeModulePkg/Application/UiApp/FrontPageVfr.Vfr` | itself (`gEfiIfrFrontPageGuid` form-set GUID `9e0c30bc-...`) | UiApp boot menu |
+| Boot Manager (internal) | `edk2-project/MdeModulePkg/Library/BootManagerUiLib/BootManagerVfr.Vfr` | none (not listed on Front Page; unified into Boot Configuration) | unified into Boot Configuration |
+| Boot Configuration | `edk2-project/MdeModulePkg/Library/BootMaintenanceManagerUiLib/BootMaintenanceManager.vfr` | `gEfiIfrFrontPageGuid` | Front Page third-party list |
 | Advanced (Device Manager) | `edk2-platforms/Platform/CIX/Sky1/Library/DeviceManagerUiLib/DeviceManagerVfr.Vfr` | `gEfiIfrFrontPageGuid` | Front Page third-party list |
-| CIX System Manager | `edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerVfr.Vfr` (+ `.hfr` includes) | `gEfiIfrFrontPageGuid` | Front Page third-party list |
-| SE Configuration | `edk2-platforms/Platform/CIX/Sky1/Drivers/SeConfigUpdateDxe/SeConfigUpdateHii.vfr` | `gCixPrivateSetupFormsetGuid` | dynamically inserted into CIX System Manager |
+| Hardware & Tuning | `edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerVfr.Vfr` (+ `.hfr` includes) | `gEfiIfrFrontPageGuid` | Front Page third-party list |
+| SE Configuration | `edk2-platforms/Platform/CIX/Sky1/Drivers/SeConfigUpdateDxe/SeConfigUpdateHii.vfr` | `gCixPrivateSetupFormsetGuid` | dynamically inserted into Hardware & Tuning |
 | Secure Boot Configuration | `edk2/SecurityPkg/VariableAuthenticated/SecureBootConfigDxe/SecureBootConfig.vfr` | `EFI_HII_PLATFORM_SETUP_FORMSET_GUID` | Advanced (Device Manager) |
-| Boot Discovery Policy | `edk2/MdeModulePkg/Library/BootDiscoveryPolicyUiLib/BootDiscoveryPolicyUiLibVfr.Vfr` | `EFI_IFR_BOOT_MAINTENANCE_GUID` | Boot Maintenance Manager third-party list |
+| Boot Discovery Policy | `edk2/MdeModulePkg/Library/BootDiscoveryPolicyUiLib/BootDiscoveryPolicyUiLibVfr.Vfr` | `EFI_IFR_BOOT_MAINTENANCE_GUID` | Boot Configuration third-party list |
 | IPv4 Network Configuration | `edk2/NetworkPkg/Ip4Dxe/Ip4Config2.vfr` | `EFI_HII_PLATFORM_SETUP_FORMSET_GUID` | Advanced / Network Device List |
 | IPv6 Network Configuration | `edk2/NetworkPkg/Ip6Dxe/Ip6Config.vfr` | `EFI_HII_PLATFORM_SETUP_FORMSET_GUID` | Advanced / Network Device List |
 | HTTP Boot Configuration | `edk2/NetworkPkg/HttpBootDxe/HttpBootConfigVfr.vfr` | `EFI_HII_PLATFORM_SETUP_FORMSET_GUID` | Advanced / Network Device List |
@@ -69,42 +71,38 @@ flowchart TD
     FP["Front Page (UiApp)<br/>Select Language / Continue / Reset"]
 
     FP --> ADV["Advanced<br/>(CIX DeviceManagerUiLib)"]
-    FP --> CIX["CIX System Manager<br/>(SetupManagerDxe)"]
-    FP --> BM["Boot Manager<br/>(BootManagerUiLib)"]
-    FP --> BMM["Boot Maintenance Manager<br/>(BootMaintenanceManagerUiLib)"]
+    FP --> HWT["Hardware & Tuning<br/>(SetupManagerDxe, flattened)"]
+    FP --> BC["Boot Configuration<br/>(BootMaintenanceManagerUiLib)"]
 
     ADV --> SB["Secure Boot Configuration<br/>(SecureBootConfigDxe)"]
     ADV --> NDL["Network Device List (dynamic)<br/>per-MAC grouping"]
     NDL --> NET["IPv4 / IPv6 / HTTP Boot / VLAN<br/>Configuration Formsets (per NIC)"]
 
-    CIX --> HWI["Hardware Information (form 0x04)"]
-    CIX --> SOC["Soc Configuration (form 0x02)"]
-    CIX --> PLAT["Platform Configuration (form 0x05)"]
-    CIX --> SE["SE Configuration (form 0x500)<br/>dynamic private FormSet"]
-
-    SOC --> CPU["CPU Configuration (0x14)"]
-    SOC --> MEM["Memory Configuration (0x10)"]
-    SOC --> PCIE["PCIE Configuration (0x11)"]
-    SOC --> USB["USB Configuration (0x12)"]
-    SOC --> I2C["I2C Configuration (0x13)"]
-    SOC --> GMAC["GMAC Configuration (0x15)"]
+    HWT --> HWI["Hardware Information (form 0x04)"]
+    HWT --> CPU["CPU Configuration (0x14)"]
+    HWT --> MEM["Memory Configuration (0x10)"]
+    HWT --> PCIE["PCIE Configuration (0x11)"]
+    HWT --> USB["USB Configuration (0x12)"]
+    HWT --> I2C["I2C Configuration (0x13)"]
+    HWT --> GMAC["GMAC Configuration (0x15)"]
     PCIE --> RP["Root Port forms 0x100..0x104"]
 
-    PLAT --> FAN["Fan: EC Fan Mode + Manual Fan Duty"]
-    PLAT --> PWR["Device Power Control (0x311)"]
-    PLAT --> CLK["Clock Gating Control (0x312)"]
-    PLAT --> VOLT["Voltage Rail Overrides mV (0x313)"]
-    PLAT --> PMCF["Overclock & Power Tuning PMCF SPI (0x314)"]
+    HWT --> FAN["Fan & Cooling: EC Fan Mode (Auto/Perf/Manual)<br/>+ Manual Fan Duty (10..100%, Manual Mode only)"]
+    HWT --> PWR["Device Power Control (0x311)"]
+    HWT --> PMCF["Overclock & Power Tuning PMCF SPI (0x314)"]
+    HWT --> VOLT["Voltage Rail Overrides mV (0x313)"]
+    HWT --> CLK["Clock Gating Control (0x312)"]
+    HWT --> SE["SE Configuration (form 0x500)<br/>dynamic private FormSet"]
 
-    BM --> BOOTOPT["Dynamic action list<br/>one entry per visible boot option"]
-
-    BMM --> BOPT["Boot Options (0x1014)"]
-    BMM --> DOPT["Driver Options (0x1015)"]
-    BMM --> CONOPT["Console Options (0x1008)"]
-    BMM --> BFF["Boot From File<br/>(opens File Explorer)"]
-    BMM --> BDP["Boot Discovery Policy<br/>(separate FormSet)"]
-    BMM --> BNEXT["Boot Next Value (dynamic oneof)"]
-    BMM --> TO["Auto Boot Time-out (numeric 0..65535)"]
+    BC --> BORD["Boot Order / Priority (ordered list)"]
+    BC --> BNOW["Boot Now (Boot Override)"]
+    BC --> BOPT["Boot Options (Add / Delete) (0x1014)"]
+    BC --> DOPT["Driver Options (0x1015)"]
+    BC --> CONOPT["Console Options (0x1008)"]
+    BC --> BFF["Boot From File<br/>(opens File Explorer)"]
+    BC --> BDP["Boot Discovery Policy<br/>(separate FormSet)"]
+    BC --> BNEXT["Boot Next Value (dynamic oneof)"]
+    BC --> TO["Auto Boot Time-out (numeric 0..65535)"]
 ```
 
 ---
@@ -113,10 +111,12 @@ flowchart TD
 
 ### A. Front Page FormSet
 
-* Source VFR: `edk2/MdeModulePkg/Application/UiApp/FrontPageVfr.Vfr`
-* Strings: `edk2/MdeModulePkg/Application/UiApp/FrontPageStrings.uni`
-* Code: `edk2/MdeModulePkg/Application/UiApp/FrontPage.c`,
+* Source VFR: `edk2-project/MdeModulePkg/Application/UiApp/FrontPageVfr.Vfr`
+* Strings: `edk2-project/MdeModulePkg/Application/UiApp/FrontPageStrings.uni`
+* Code: `edk2-project/MdeModulePkg/Application/UiApp/FrontPage.c`,
   `FrontPageCustomizedUi.c`, `FrontPageCustomizedUiSupport.c`
+* Languages (`boards/opi6plus.yaml` `PcdUefiVariableDefaultPlatformLangCodes`):
+  `en-US`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, `pt-PT`
 * FormSet: `Front Page`, GUID `9e0c30bc-3f06-4ba6-8288-09179b855dbe`,
   class GUID = itself (UiApp is `PcdBootManagerMenuFile`)
 
@@ -130,14 +130,13 @@ Front Page  [FormSet, classguid=gEfiIfrFrontPageGuid]
     |-- [text/banner] line 5 left/right: customizable banner (line 5 left shows warning if test key used)
     |-- [label] LABEL_FRONTPAGE_INFORMATION (dynamically populated by UiCustomizeFrontPage)
     |   |-- [oneof] Select Language (questionid 0x1002)
-    |   |     options: runtime list from PlatformLangCodes (pcd)
+    |   |     options: runtime list from PlatformLangCodes (6 clean languages on OPI6Plus)
     |   |-- [text] blank line
     |   |-- [submenu] dynamic third-party FormSet list (FormSets whose classguid = gEfiIfrFrontPageGuid):
-    |   |     +-- "Advanced"                 -> DeviceManagerUiLib FormSet (FormSet title STR_EDKII_MENU_TITLE)
-    |   |     +-- "CIX System Manager"       -> SetupManagerDxe FormSet
-    |   |     +-- "Boot Manager"             -> BootManagerUiLib FormSet
-    |   |     `-- "Boot Maintenance Manager" -> BootMaintenanceManagerUiLib FormSet
-    |   |     (order is HII database enumeration order; these 4 are the matching built FormSets)
+    |   |     +-- "Advanced"           -> DeviceManagerUiLib FormSet (FormSet title STR_EDKII_MENU_TITLE)
+    |   |     +-- "Hardware & Tuning"  -> SetupManagerDxe FormSet
+    |   |     `-- "Boot Configuration" -> BootMaintenanceManagerUiLib FormSet
+    |   |     (order is HII database enumeration order; BootManagerUiLib no longer carries gEfiIfrFrontPageGuid)
     |   |-- [text] blank line
     |   |-- [action] Continue (questionid 0x1000, flags INTERACTIVE) -> exit Front Page / continue boot
     |   `-- [action] Reset    (questionid 0x1001, flags INTERACTIVE) -> cold reset
@@ -428,13 +427,14 @@ File Explorer  [FormSet]
 
 ---
 
-### C. Boot Manager FormSet
+### C. Boot Manager FormSet (internal / superseded on Front Page)
 
-* Source VFR: `edk2/MdeModulePkg/Library/BootManagerUiLib/BootManagerVfr.Vfr`
-* Strings: `edk2/MdeModulePkg/Library/BootManagerUiLib/BootManagerStrings.uni`
-* Code: `edk2/MdeModulePkg/Library/BootManagerUiLib/BootManager.c`
-* FormSet: `Boot Manager`, GUID `847bc3fe-b974-446d-9449-5ad5412e993b`,
-  class GUID = `gEfiIfrFrontPageGuid`
+* Source VFR: `edk2-project/MdeModulePkg/Library/BootManagerUiLib/BootManagerVfr.Vfr`
+* Strings: `edk2-project/MdeModulePkg/Library/BootManagerUiLib/BootManagerStrings.uni`
+* Code: `edk2-project/MdeModulePkg/Library/BootManagerUiLib/BootManager.c`
+* FormSet: `Boot Manager`, GUID `847bc3fe-b974-446d-9449-5ad5412e993b`
+  (no `classguid = gEfiIfrFrontPageGuid`; boot-override and order controls are
+  unified under **Boot Configuration** in Section D)
 
 ```text
 Boot Manager  [FormSet]
@@ -456,42 +456,43 @@ Boot Manager  [FormSet]
 
 ---
 
-### D. Boot Maintenance Manager FormSet
+### D. Boot Configuration FormSet (unified Boot Manager + Maintenance)
 
-* Source VFR: `edk2/MdeModulePkg/Library/BootMaintenanceManagerUiLib/BootMaintenanceManager.vfr`
-* Strings: `edk2/MdeModulePkg/Library/BootMaintenanceManagerUiLib/BootMaintenanceManagerStrings.uni`
+* Source VFR: `edk2-project/MdeModulePkg/Library/BootMaintenanceManagerUiLib/BootMaintenanceManager.vfr`
+* Strings: `edk2-project/MdeModulePkg/Library/BootMaintenanceManagerUiLib/BootMaintenanceManagerStrings.uni`
 * Code: `BootMaintenanceManagerCustomizedUi.c`, `BootMaintenanceManagerCustomizedUiSupport.c`,
   `UpdatePage.c`, `BootMaintenance.c`, `Data.c`, `BootOption.c`, `ConsoleOption.c`, `FormGuid.h`
-* FormSet: `Boot Maintenance Manager`, GUID `642237c7-35d4-472d-8365-12e0ccf27a22`,
+* FormSet: `Boot Configuration`, GUID `642237c7-35d4-472d-8365-12e0ccf27a22`,
   class GUID = `gEfiIfrFrontPageGuid`
 
 ```text
-Boot Maintenance Manager  [FormSet]
-`-- [Form 0x1001] "Boot Maintenance Manager"
+Boot Configuration  [FormSet]
+`-- [Form 0x1001] "Boot Configuration"
     |-- [SUPPRESSIF TRUE -> hidden internal form-open trigger]
     |   `-- [text] invisible interactive text (key KEY_VALUE_TRIGGER_FORM_OPEN_ACTION=0x1117;
     |               FORM_OPEN runs CustomizeMenus(), refreshes boot options and rebuilds menu)
     |-- [ENDIF]
     |-- [label] LABEL_FORM_MAIN_START .. LABEL_FORM_MAIN_END (dynamically filled by UiCustomizeBMMPage)
-    |   |-- [submenu] Boot Options        -> Form 0x1014
-    |   |-- [submenu] Driver Options      -> Form 0x1015
-    |   |-- [submenu] Console Options     -> Form 0x1008
-    |   |-- [submenu] Boot From File      (goto FORM_MAIN_ID with key KEY_VALUE_BOOT_FROM_FILE=0x110D, INTERACTIVE;
-    |   |                                   callback ChooseFile(".efi", BootFromFile) -> File Explorer)
-    |   |-- [submenu] Boot Discovery Policy -> Boot Discovery Policy FormSet (listed via BmmListThirdPartyDrivers)
-    |   |-- [text] blank line
-    |   |-- [oneof] Boot Next Value
+    |   |-- [ordered list] Boot Order / Priority (1-click modal, max 100 entries, BOOT_OPTION_ORDER_QUESTION_ID)
+    |   |-- [actions]      Boot Now (Boot Override) (dynamic list built by BmmCreateBootNowMenu)
+    |   |-- [submenu]      Boot Options (Add / Delete) -> Form 0x1014
+    |   |-- [submenu]      Driver Options              -> Form 0x1015
+    |   |-- [submenu]      Console Options             -> Form 0x1008
+    |   |-- [submenu]      Boot From File              (goto FORM_MAIN_ID with key KEY_VALUE_BOOT_FROM_FILE=0x110D, INTERACTIVE;
+    |   |                                               callback ChooseFile(".efi", BootFromFile) -> File Explorer)
+    |   |-- [submenu]      Boot Discovery Policy       -> Boot Discovery Policy FormSet (listed via BmmListThirdPartyDrivers)
+    |   |-- [text]         blank line
+    |   |-- [oneof]        Boot Next Value
     |   |     options: NONE (0x10000, default when BootNext is unset) + one option per boot option
-    |   `-- [numeric] Auto Boot Time-out (range 0..65535, current value; help: 0 = no wait,
-    |                   65535 = wait for key; flags EFI_IFR_FLAG_CALLBACK)
+    |   `-- [numeric]      Auto Boot Time-out (range 0..65535, current value; help: 0 = no wait,
+    |                       65535 = wait for key; flags EFI_IFR_FLAG_CALLBACK)
     `-- endform
 
-`-- [Form 0x1014] "Boot Options"
+`-- [Form 0x1014] "Boot Options (Add / Delete)"
     |-- [submenu] Go Back To Main Page -> Form 0x1001
     |-- [submenu] Add Boot Option      (self-goto 0x1014, flags INTERACTIVE, key FORM_BOOT_ADD_ID=0x1002;
     |                                   callback opens File Explorer, then Form 0x1002 is populated)
-    |-- [submenu] Delete Boot Option   -> Form 0x1003 (flags INTERACTIVE, key FORM_BOOT_DEL_ID=0x1003)
-    `-- [submenu] Change Boot Order    -> Form 0x1004 (flags INTERACTIVE, key FORM_BOOT_CHG_ID=0x1004)
+    `-- [submenu] Delete Boot Option   -> Form 0x1003 (flags INTERACTIVE, key FORM_BOOT_DEL_ID=0x1003)
 
 `-- [Form 0x1002] "Modify Boot Option Description" (Add Boot Option flow)
     |-- dynamic subtitle: selected file name
@@ -627,14 +628,14 @@ Boot Discovery Policy  [FormSet]
 
 ---
 
-### E. CIX System Manager FormSet (all OPI6Plus CIX menus)
+### E. Hardware & Tuning FormSet (flattened OPI6Plus CIX menus)
 
 * Top-level VFR: `edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerVfr.Vfr`
 * Top-level strings: `edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerStrings.uni`
 * Code: `SetupManager.c` (callbacks, dynamic labels/private FormSets),
-  `PmConfigFlash.c` (PMCF SPI apply/reset, live fan duty),
+  `PmConfigFlash.c` (PMCF SPI apply/reset with confirmation + clamping, live fan duty),
   `PmConfigVar.h`, `PmConfigFlash.h`, `SetupManagerFormId.h`
-* FormSet: `CIX System Manager`, GUID `9781127c-c158-42c9-8263-033d98101ec6`,
+* FormSet: `Hardware & Tuning`, GUID `9781127c-c158-42c9-8263-033d98101ec6`,
   class GUID = `gEfiIfrFrontPageGuid`
 * VarStores:
   * `PlatformSetupVar` (`PLATFORM_SETUP_DATA`, GUID `5e5b2abf-...`)
@@ -642,28 +643,79 @@ Boot Discovery Policy  [FormSet]
   * `PmConfigVar` (`PM_CONFIG_SETUP_DATA`, GUID `8f4c2a10-...`)
   * `NetworkStackVar` (`NETWORK_STACK`, GUID `NETWORK_STACK_SETUP_VARIABLE_GUID`)
 
-#### E.1 Main Form
+#### E.1 Main Form (flattened sections)
 
 ```text
-CIX System Manager  [FormSet, classguid=gEfiIfrFrontPageGuid]
-`-- [Form 0x1007] "CIX System Manager"
+Hardware & Tuning  [FormSet, classguid=gEfiIfrFrontPageGuid]
+`-- [Form 0x1007] "Hardware & Tuning"
     |-- subtitle "BIOS Information"
     |-- [text] BIOS Version        (value filled at runtime by SetupManager.c)
     |-- [text] Build Date          (value filled at runtime)
+    |-- subtitle "Hardware"
+    |-- [submenu] Hardware Information -> Form 0x04
+    |-- [SUPPRESSIF SystemTableSelect == 0x01 (Device Tree) -> HIDDEN when DT selected]
+    |   |-- [submenu] CPU Configuration    -> Form 0x14
+    |   |-- [submenu] Memory Configuration -> Form 0x10
+    |   |-- [submenu] PCIE Configuration   -> Form 0x11
+    |   |-- [submenu] USB Configuration    -> Form 0x12
+    |   |-- [submenu] I2C Configuration    -> Form 0x13
+    |   `-- [submenu] GMAC Configuration   -> Form 0x15
+    |-- [ENDIF]
+    |-- subtitle "Fan & Cooling"
+    |-- [oneof] EC Fan Mode (var PlatformSetupVar.EcFanMode, default PcdEcDefaultFanMode = 0)
+    |     options: Auto Mode (0, RESET_REQUIRED), Performance Mode (1, RESET_REQUIRED),
+    |              Manual Mode (2, RESET_REQUIRED)
+    |-- [SUPPRESSIF NOT EcFanMode == 2 -> VISIBLE ONLY in Manual Mode]
+    |   `-- [numeric] Manual Fan Duty (%) (var PmConfigVar.ManualFanDuty,
+    |                questionid QUESTION_MANUAL_FAN_DUTY = 0x1852,
+    |                flags DISPLAY_UINT_DEC | NUMERIC_SIZE_1 | INTERACTIVE | RESET_REQUIRED,
+    |                min 10, max 100, step 1, default 35)
+    |         callback on CHANGING calls PmConfigApplyLiveFanDuty(Value->u8).
+    |         At boot, OPI6Plus PlatformEnvHookLib.c clamps ManualFanDuty to 10..100%
+    |         and patches SSDT \_SB.FAN0.MFDY when EcFanMode == 2; otherwise MFDY
+    |         remains 0xFE so the 5-zone ACPI thermal curve (25% idle floor) governs.
+    |-- [ENDIF]
+    |-- subtitle "Power, Clocks & Voltage"
+    |-- [SUPPRESSIF SystemTableSelect == 0x01 (Device Tree) -> HIDDEN when DT selected]
+    |   `-- [submenu] Device Power Control -> Form 0x311
+    |-- [ENDIF]
+    |-- [SUPPRESSIF FALSE -> ALWAYS VISIBLE]
+    |   |-- [submenu] Overclock & Power Tuning (PMCF SPI) -> Form 0x314
+    |   |-- [submenu] Voltage Rail Overrides (mV)         -> Form 0x313
+    |   `-- [submenu] Clock Gating Control                -> Form 0x312
+    |-- [ENDIF]
+    |-- subtitle "System Options"
     |-- [date] System Date (name Date, flags STORAGE_TIME, default 2004/1/1)
-    |     inconsistentif popup "Try Again" when:
-    |       Day == 31 AND Month in {2,4,6,9,11}
-    |       Day == 30 AND Month == 2
-    |       Day == 29 AND Month == 2 AND Year not in {2004,2008,2012,2016,2020,2024,2028,2032,2036}
+    |     inconsistentif popup "Try Again" when invalid calendar date
     |-- [time] System Time (flags STORAGE_TIME)
     |-- [oneof] System Table Selection (var SystemTableVar.SystemTableSelect,
     |           default PcdSystemTableSelect = 0x00 ACPI)
     |     options: ACPI (0, RESET_REQUIRED), Device Tree (1, RESET_REQUIRED)
-    |-- [submenu] Hardware Information -> Form 0x04
-    |-- [SUPPRESSIF SystemTableSelect == 0x01 (Device Tree) -> HIDDEN when DT selected]
-    |   `-- [submenu] Soc Configuration -> Form 0x02
+    |-- [oneof] Restore AC Power Loss (var StateAfterG3, questionid 0x1800,
+    |           flags NUMERIC_SIZE_1 | INTERACTIVE | RESET_REQUIRED,
+    |           default PcdStateAfterG3 = 0x00)
+    |     options: Power Off (0 = S5, RESET_REQUIRED), Power On (1 = S0, RESET_REQUIRED)
+    |-- [oneof] DTB Menu Entry (var DtbMenuEntry, default Table 0)
+    |     options: Table 0 (0), Table 1 (1), Table 2 (2), Table 3 (3); all RESET_REQUIRED
+    |-- [oneof] SOC Watchdog Timer (var SocWatchdogTimer, default PcdSocWatchdogTimer = 0x01 Enabled)
+    |-- [oneof] RTC Wakeup (var RtcWakeup, default PcdRtcWakeup = 0x00 Disabled)
+    |-- [oneof] Light Sensor Control (var LightSensorCtrl, default PcdLightSensorCtrl = 0x01 AP Mode)
+    |     options: EC Mode (0), AP Mode (1); RESET_REQUIRED
+    |-- [oneof] Support SPCR (var SpcrEnable, default PcdAcpiSpcrEnable = FALSE)
+    |-- [oneof] Debug Mode (var DebugMode, default 0 Disabled)
+    |-- [oneof] Fastboot hotkey (F) (var FastBootHotKeyEnable, default 0 Disabled)
+    |-- [oneof] Force to recovery (var ForceToRecovery, default 0 Disabled)
+    |-- [SUPPRESSIF SystemTableSelect == 0x01 (Device Tree)]
+    |   `-- [oneof] SMMU Enable (var PlatformSetupVar.SmmuEnable, default PcdAcpiSmmuEnable = TRUE)
     |-- [ENDIF]
-    |-- [submenu] Platform Configuration -> Form 0x05
+    |-- subtitle "Network"
+    |-- [oneof] Network Stack (var NetworkStackVar.Enable, default PcdNetworkStackSupport = FALSE)
+    |-- [SUPPRESSIF NetworkStackVar.Enable == 0x0]
+    |   |-- [oneof] Ipv4 Pxe Boot  (var Ipv4Pxe,  default TRUE)
+    |   |-- [oneof] Ipv6 Pxe Boot  (var Ipv6Pxe,  default TRUE)
+    |   |-- [oneof] Ipv4 Http Boot (var Ipv4Http, default TRUE)
+    |   `-- [oneof] Ipv6 Http Boot (var Ipv6Http, default TRUE)
+    |-- [ENDIF]
     |-- [label] LABEL_PRIVATE_FORM_LIST (dynamically filled by CreateSetupManagerForm at driver init)
     |   `-- [submenu] "SE Configuration" -> external private FormSet (Sec E.13)
     |       (all HII FormSets whose classguid = gCixPrivateSetupFormsetGuid; in OPI6Plus: SeConfigUpdateDxe)
@@ -694,20 +746,11 @@ CIX System Manager  [FormSet, classguid=gEfiIfrFrontPageGuid]
     `-- [text] "EC Version"          (dynamic value)
 ```
 
-#### E.3 Soc Configuration Form
+#### E.3 Hardware Submenus (previously under Soc Configuration)
 
-```text
-`-- [Form 0x0002] "Soc Configuration"
-    |-- [submenu] CPU Configuration    -> Form 0x14
-    |-- [submenu] Memory Configuration -> Form 0x10
-    |-- [submenu] PCIE Configuration   -> Form 0x11
-    |-- [submenu] USB Configuration    -> Form 0x12
-    |-- [submenu] I2C Configuration    -> Form 0x13
-    |-- [submenu] GMAC Configuration   -> Form 0x15
-    `-- [oneof] SMMU Enable (var PlatformSetupVar.SmmuEnable,
-                default PcdAcpiSmmuEnable = TRUE)
-          options: Disabled (0, RESET_REQUIRED), Enabled (1, RESET_REQUIRED)
-```
+These submenus are now placed directly under the **Hardware** section of the
+main **Hardware & Tuning** form (Section E.1), and `SMMU Enable` sits directly
+under **System Options** (both hidden when `SystemTableSelect == Device Tree`).
 
 #### E.4 CPU Configuration Form
 
@@ -1127,78 +1170,14 @@ CIX System Manager  [FormSet, classguid=gEfiIfrFrontPageGuid]
                 max 0xFFFFFFFFFFFF, default PCD 0x3A0E03040507)
 ```
 
-#### E.10 Platform Configuration Form (incl. Fan controls)
+#### E.10 Device Power & Clock Gating Forms
 
 * Source: `edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe/PlatformMenu/Platform.hfr`
-* Strings: `.../PlatformMenu/Platform.uni` (also contains Overclock strings)
-* Code callbacks: `SetupManager.c` (`SetupManagerCallback`),
-  `PmConfigFlash.c` (`PmConfigApplyLiveFanDuty`, `PmConfigApplyToSpi`,
-  `PmConfigResetStockSpi`)
+* Strings: `.../PlatformMenu/Platform.uni` (also contains Fan, PMCF, and Overclock strings)
+* Note: The former `Platform Configuration` wrapper form (`0x0005`) was
+  flattened directly onto the **Hardware & Tuning** main form (Section E.1).
 
 ```text
-`-- [Form 0x0005] "Platform Configuration"
-    |-- [oneof] Network Stack (var NetworkStackVar.Enable,
-    |           default PcdNetworkStackSupport = FALSE -> Disabled)
-    |     options: Disabled (0, RESET_REQUIRED), Enabled (1, RESET_REQUIRED)
-    |-- [SUPPRESSIF NetworkStackVar.Enable == 0x0 -> items below HIDDEN when Network Stack disabled]
-    |   |-- [oneof] Ipv4 Pxe Boot (var Ipv4Pxe, default PcdIPv4PXESupport = TRUE)
-    |   |     options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |   |-- [oneof] Ipv6 Pxe Boot (var Ipv6Pxe, default PcdIPv6PXESupport = TRUE)
-    |   |     options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |   |-- [oneof] Ipv4 Http Boot (var Ipv4Http, default PcdIPv4HttpSupport = TRUE)
-    |   |     options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |   `-- [oneof] Ipv6 Http Boot (var Ipv6Http, default PcdIPv6HttpSupport = TRUE)
-    |         options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |-- [ENDIF]
-    |-- [oneof] Restore AC Power Loss (var StateAfterG3, questionid 0x1800,
-    |           flags NUMERIC_SIZE_1 | INTERACTIVE | RESET_REQUIRED,
-    |           default PcdStateAfterG3 = 0x00)
-    |     options: Power Off (0 = S5, RESET_REQUIRED), Power On (1 = S0, RESET_REQUIRED)
-    |     (string "Last State" exists in Platform.uni but is not an option)
-    |-- [SUPPRESSIF FALSE -> ALWAYS VISIBLE]
-    |   `-- [oneof] DTB Menu Entry (var DtbMenuEntry, option Table 0 has DEFAULT)
-    |         options: Table 0 (0, default), Table 1 (1), Table 2 (2), Table 3 (3);
-    |                  all RESET_REQUIRED
-    |-- [ENDIF]
-    |-- [oneof] SOC Watchdog Timer (var SocWatchdogTimer,
-    |           default PcdSocWatchdogTimer = 0x01 -> Enabled)
-    |     options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |-- [oneof] RTC Wakeup (var RtcWakeup, default PcdRtcWakeup = 0x00 -> Disabled)
-    |     options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |-- [oneof] Light Sensor Control (var LightSensorCtrl,
-    |           default PcdLightSensorCtrl = 0x01 -> AP Mode)
-    |     options: EC Mode (0, RESET_REQUIRED), AP Mode (1, RESET_REQUIRED)
-    |-- [oneof] Support SPCR (var SpcrEnable, default PcdAcpiSpcrEnable = FALSE)
-    |     options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |-- [oneof] EC Fan Mode (var EcFanMode, default PcdEcDefaultFanMode = 0)
-    |     options: Auto Mode (0, RESET_REQUIRED), Performance Mode (1, RESET_REQUIRED)
-    |-- [numeric] Manual Fan Duty (%, 0 = Auto) (var PmConfigVar.ManualFanDuty,
-    |            questionid QUESTION_MANUAL_FAN_DUTY = 0x1852,
-    |            flags DISPLAY_UINT_DEC | NUMERIC_SIZE_1 | INTERACTIVE | RESET_REQUIRED,
-    |            min 0, max 100, step 1, default 0)
-    |     callback on CHANGING calls PmConfigApplyLiveFanDuty(Value->u8):
-    |       0 = automatic 5-zone thermal curve; 1..100 = fixed PWM duty (%),
-    |       applied live to EC and locked from UEFI boot through Linux.
-    |-- [oneof] Debug Mode (var DebugMode, default 0 -> Disabled)
-    |     options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |-- [SUPPRESSIF FALSE -> ALWAYS VISIBLE]
-    |   `-- [oneof] Fastboot hotkey (F) (var FastBootHotKeyEnable, default 0)
-    |         options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |-- [ENDIF]
-    |-- [SUPPRESSIF FALSE -> ALWAYS VISIBLE]
-    |   `-- [oneof] Force to recovery (var ForceToRecovery, default 0)
-    |         options: Disabled(0), Enabled(1); RESET_REQUIRED
-    |-- [ENDIF]
-    |-- [SUPPRESSIF SystemTableSelect == 0x01 (Device Tree) -> HIDDEN when DT selected]
-    |   `-- [submenu] Device Power Control -> Form 0x311
-    |       (visible in OPI6Plus default ACPI mode, since PcdSystemTableSelect=0)
-    |-- [ENDIF]
-    |-- [SUPPRESSIF FALSE -> ALWAYS VISIBLE]
-    |   |-- [submenu] Overclock & Power Tuning (PMCF SPI) -> Form 0x314
-    |   |-- [submenu] Voltage Rail Overrides (mV)        -> Form 0x313
-    |   `-- [submenu] Clock Gating Control               -> Form 0x312
-    `-- [ENDIF]
-
 `-- [Form 0x0311] "Device Power Control"
     |-- [oneof] GFX Device Power (var GfxPower, default PcdGfxPower=1 Enabled)
     |     options: Disabled(0), Enabled(1); RESET_REQUIRED
@@ -1275,7 +1254,11 @@ CIX System Manager  [FormSet, classguid=gEfiIfrFrontPageGuid]
   `OverclockMenu/*.uni`; `OverclockConfig.hfr` is included by `SetupManagerVfr.Vfr`)
 * Code callbacks: `SetupManager.c` handles
   `QUESTION_PMCF_APPLY_SPI (0x1850)`, `QUESTION_PMCF_RESET_SPI (0x1851)`,
-  and `QUESTION_MANUAL_FAN_DUTY (0x1852)`; SPI patching in `PmConfigFlash.c`.
+  and `QUESTION_MANUAL_FAN_DUTY (0x1852)`; SPI patching in `PmConfigFlash.c`
+  requires a fail-closed Yes/No warning confirmation popup and clamps values
+  before writing (`ThermalTripC` 75–115 °C, `SptFastPowerMw` 15000–65000 mW,
+  `SptSlowPowerMw` 15000–55000 mW, `SptDieTempC` 60–105 °C, `WdtTimeoutSec`
+  5–60 s when non-zero).
 
 ```text
 `-- [Form 0x0314] "Overclock & Power Tuning (PMCF SPI)"
@@ -1328,7 +1311,7 @@ Note: `Platform.uni` also contains legacy per-cluster OPP strings
 (`STR_OC_SEC_OPP`, `STR_OC_OPP_*`, `STR_OC_VOLT_OFF_*`, etc.) that are not
 referenced by the current `OverclockConfig.hfr`.
 
-#### E.13 SE Configuration private FormSet (dynamic, inserted into CIX System Manager)
+#### E.13 SE Configuration private FormSet (dynamic, inserted into Hardware & Tuning)
 
 * Source VFR: `edk2-platforms/Platform/CIX/Sky1/Drivers/SeConfigUpdateDxe/SeConfigUpdateHii.vfr`
 * Strings: `edk2-platforms/Platform/CIX/Sky1/Drivers/SeConfigUpdateDxe/SeConfigUpdateHii.uni`
@@ -1337,7 +1320,7 @@ referenced by the current `OverclockConfig.hfr`.
   class GUID = `gCixPrivateSetupFormsetGuid` (`3182bd97-...`)
 * `SetupManagerDxeEntryPoint` calls `CreateSetupManagerForm()` and inserts
   goto entries for every FormSet with class GUID `gCixPrivateSetupFormsetGuid`
-  at `LABEL_PRIVATE_FORM_LIST` inside the CIX System Manager main form.
+  at `LABEL_PRIVATE_FORM_LIST` inside the Hardware & Tuning main form.
 
 ```text
 SE Configuration  [FormSet, classguid=gCixPrivateSetupFormsetGuid]

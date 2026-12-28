@@ -7,7 +7,11 @@
 | EDK2 core | `edk2/` | CIX fork, 2026Q2 RC4 (`9212cf39`) + `patches/2026Q3/edk2/` |
 | SoC and CIX boards | `edk2-platforms/` | CIX 2026Q3 RC2.3 (`e5cb70f6`) + `patches/2026Q3/edk2-platforms/` |
 | Binary modules, packaging tools, keys | `edk2-non-osi/` | CIX 2026Q3 RC2.3 (`e725a1d3`) |
-| Board packages | `edk2-project/` | this repository |
+| Board packages & UI overrides | `edk2-project/` | this repository |
+
+`main` tracks the Adwaita Setup GUI and platform fixes for Orange Pi 6 Plus;
+active driver deblobbing lives on the separate branch
+`feat/deblob-auto-20261216-0144`.
 
 `PACKAGES_PATH` is
 
@@ -16,7 +20,10 @@ edk2-project : edk2 : edk2-platforms : edk2-non-osi : edk2-platforms/Silicon/Int
 ```
 
 BaseTools resolve a workspace-relative path by taking the first package path
-that contains the file, so `edk2-project` wins over the CIX tree. CIX 2026Q3
+that contains the file, so `edk2-project` wins over the CIX tree. This is
+used both for board packages and for zero-patch drop-in UI overrides under
+`edk2-project/MdeModulePkg/` (`DisplayEngineDxe`, `UiApp`, `BootManagerUiLib`,
+and `BootMaintenanceManagerUiLib`). CIX 2026Q3
 also ships an older copy of `Platform/Radxa`; `scripts/prepare.py` hides it
 with a sparse checkout of `edk2-platforms` (`!Platform/Radxa`) so that every
 `Platform/Radxa/...` path resolves to the imported Radxa package. The

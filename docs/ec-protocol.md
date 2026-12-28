@@ -50,10 +50,10 @@ Adapted from ChromeOS EC Host Command Protocol v3. Every transaction is a write-
 | `0x0021` | `EC_CMD_PWM_SET_FAN_TARGET_RPM` | UEFI | `BE32 Rpm`, `U8 FanIdx` (5 B) | none | Set closed-loop PID target RPM |
 | `0x0022` | `EC_CMD_GET_KB_BACKLIGHT` | ACPI (`GKBL`) | none | `U8 Level`, `U8 Enable` (2 B) | Read keyboard backlight brightness and state |
 | `0x0023` | `EC_CMD_SET_KB_BACKLIGHT` | ACPI (`SKBL`) | `U8 Level` (1 B) | `U8 Status` (1 B) | Set keyboard backlight brightness |
-| `0x0025` | `EC_CMD_PWM_SET_DUTY` | UEFI | `BE16 Duty`, `U8 PwmType`, `U8 Index` (4 B) | none | Set raw PWM duty cycle (`0xFFFF` = 100%) |
-| `0x0026` | `EC_CMD_PWM_GET_DUTY` | UEFI | `U8 PwmType`, `U8 Index` (2 B) | `BE16 Duty` (2 B) | Read raw PWM duty cycle |
+| `0x0025` | `EC_CMD_PWM_SET_DUTY` | UEFI / ACPI (`SFPW`) | `BE16 Duty`, `U8 PwmType`, `U8 Index` (4 B) | none | Set raw PWM duty cycle (`0..100`% in low byte on Orange Pi 6 Plus; `SFPW` rejects `> 100`) |
+| `0x0026` | `EC_CMD_PWM_GET_DUTY` | UEFI / ACPI (`GFPW`) | `U8 PwmType`, `U8 Index` (2 B) | `BE16 Duty` (2 B) | Read raw PWM duty cycle (`0..100`% in low byte on Orange Pi 6 Plus) |
 | `0x0032` | `EC_CMD_GET_LID_ALS_STATE` | ACPI (`GLSS`) | none | `U8 Status`, `BE32 Value` (5 B) | Read lid switch and ambient light sensor value |
-| `0x0052` | `EC_CMD_THERMAL_AUTO_FAN_CTRL` | UEFI / ACPI (`SFAT`/`SFMT`/`SFPF`) | `U8 FanAutoFlg` (1 B) | `U8 Status` (1 B) | Set thermal profile: `0x01` = Auto/Normal, `0x02` = Mute, `0x04` = Performance |
+| `0x0052` | `EC_CMD_THERMAL_AUTO_FAN_CTRL` | UEFI / ACPI (`SFMN`/`SFAT`/`SFMT`/`SFPF`) | `U8 FanAutoFlg` (1 B) | `U8 Status` (1 B) | Set thermal profile: `0x00` = Manual, `0x01` = Auto/Normal, `0x02` = Mute, `0x04` = Performance |
 
 ### Host Events & EC GPIOs (`0x0055`–`0x0093`)
 

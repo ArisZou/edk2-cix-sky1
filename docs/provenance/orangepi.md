@@ -95,7 +95,7 @@ for the I2C6 command framing and opcode table.
 | I2C3, I2C4, I2C5 | pin groups, I2C3 recovery GPIOs | both |
 | PWM1 | at `0x04112000`; PWM3 and PWM5 added | both |
 | SPI0, SPI1 | SPI0 two chip selects; disabled on OPI6, SPI1 disabled on both | both |
-| DP04 | PS185 DP-to-HDMI bridge (pin group, GPIO, `_DSD`) | OPI6 |
+| DP04 | PS185 DP-to-HDMI bridge (pin group, GPIO, `_DSD`) | both (`OPI6Plus` enabled in `ACPI/LinuxAcpiConfig.h`) |
 | SUB0–SUB3 | no VBUS GPIOs | both |
 | HUB0, HUB3 | `pinctrl_usb6`/`pinctrl_usb9` | Plus |
 | DCT0–3, CGFX, GCRU | removed / disabled | Plus |
@@ -117,8 +117,10 @@ intentional (`boards/opi6.yaml`):
 
 The Plus image comes from an older CIX release, so it is compared against the
 OPI6: the Plus-specific edits (UART3 pin group, I2C3 off, SPI0 on, USB hub pin
-groups, DCT/CGFX/GCRU, no HDMI bridge) match, and what remains is drift of the
-older base (ramoops size, I2S `dp_pair_id`, `_UID`s).
+groups, DCT/CGFX/GCRU) match, and what remains is drift of the
+older base (ramoops size, I2S `dp_pair_id`, `_UID`s). `OPI6Plus/ACPI/LinuxAcpiConfig.h`
+also enables the `DP04` PS185 DP-to-HDMI bridge properties, and `Ssdt.asl` marks
+the shared `PD00`/`PD01` `GpioInt` entries as `Shared`.
 
 `acpiexec` loading this DSDT with the vendor SSDT reports exactly the same
 diagnostics as the vendor DSDT with the vendor SSDT (unresolved `UXC*`
@@ -144,9 +146,7 @@ image (2025Q4: `edk2` `9075ff07`, `edk2-platforms` `ae728f72`,
 
 ## Open points
 
-* Not boot-tested. In particular the PCIe lane/PERST assignment, the EC hooks
-  on the Plus and the PD configuration are inferred, not measured.
-* Vendor BL2 accepting a BL33 signed with the default CIX OEM key is expected
-  (the vendor BL33 uses that key) but unverified on hardware.
+* Both Orange Pi 6 and Orange Pi 6 Plus are now boot-tested on hardware (see
+  [validation.md](../validation.md)).
 * LNCL (Linlon display cluster, new in CIX 2026Q3) is present in this DSDT and
   absent from the vendor's; vendor kernels ignore it.

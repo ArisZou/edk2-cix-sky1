@@ -4,6 +4,8 @@ An **Orange Pi 6 Plus–focused** fork of [HeyMeco/edk2-cix-sky1](https://github
 
 > **Hardware scope & testing:** The Orange Pi 6 Plus is the only CIX P1 / Sky1 board I own, so all fork additions are developed and hardware-tested exclusively on it (plus AArch64 QEMU for the UI). Upstream board packages and build targets are left intact, but if you are looking for full multi-board support and testing across all Sky1 SBCs (Orion O6/O6N, MS-R1, Orange Pi 6), use [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) — HeyMeco is an Armbian developer with access to all Sky1 boards.
 
+> **Branches:** `main` tracks the Adwaita Setup GUI and platform fixes for Orange Pi 6 Plus. Active driver deblobbing work lives on a separate branch (`feat/deblob-auto-20261216-0144`).
+
 ## What this fork adds
 
 <p align="center">
@@ -12,10 +14,10 @@ An **Orange Pi 6 Plus–focused** fork of [HeyMeco/edk2-cix-sky1](https://github
 
 | Area | Path | Highlights |
 |---|---|---|
-| **1080p Adwaita Setup GUI** | [`DisplayEngineDxe`](edk2-project/MdeModulePkg/Universal/DisplayEngineDxe) | Zero-patch `PACKAGES_PATH` drop-in replacement (no core `edk2` edits). Anti-aliased bitmap typography, dirty-rect 60 FPS USB mouse/tablet cursor tracking, pill toggles, and modal dropdown/numeric steppers. |
+| **1080p Adwaita Setup GUI** | [`MdeModulePkg`](edk2-project/MdeModulePkg) (`DisplayEngineDxe`, `UiApp`, `BootManagerUiLib`, `BootMaintenanceManagerUiLib`) | Zero-patch `PACKAGES_PATH` drop-in replacement (no core `edk2` edits). Anti-aliased Latin-1 bitmap font atlas, 6-language UI chrome (`en-US`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, `pt-PT`), dirty-rect cursor tracking, pill toggles, modal dropdown/numeric steppers, breadcrumbs, `* Unsaved` pill, confirmation modals, unified **Boot Configuration** (1-click Boot Order & Boot Now), Front Page summary, `Ctrl+F` search, `F9` defaults, and `F12` BMP screenshots. |
 | **Theme compiler & QEMU loop** | [`tools/ui/`](tools/ui) | `theme.yaml` → `build_theme.py` compiles colors, layout metrics, and TTF glyphs into `Theme.h` + `FontAtlas.h`. `./tools/ui/run-qemu.sh` builds `ArmVirtQemu` (AArch64) incrementally and boots into the 1920×1080 Setup GUI in ~4 seconds. |
-| **OPI6 Plus EC telemetry & fan curve** | [`OPI6Plus`](edk2-project/Platform/CIX/Sky1/OPI6Plus), [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Native ACPI 4.0+ fine-grain fan control (`\_SB.FAN0`, 25% quiet floor, 5-zone thermal stepping) and live EC temperature/fan duty readout in the Setup header. |
-| **Live PMCF tuner** | [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Unlocks hidden Platform/Voltage Setup menus and adds live SPI NOR `csu_pm_config.bin` (`0x3FC000`) tuning for 100 MHz DVFS steps, Vmin margin, NoC idle gating, SPT TDP limits, and SoC thermal trip — with bit-exact CRC readback verification and factory restore *(OPI6 Plus flash layout only)*. |
+| **OPI6 Plus EC telemetry & fan control** | [`OPI6Plus`](edk2-project/Platform/CIX/Sky1/OPI6Plus), [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Native ACPI 4.0+ fine-grain fan control (`\_SB.FAN0`, 5-zone thermal curve across `TZB0`/`TZB1`/`TZM0`/`TZM1`/`TZGT` with 25% idle floor), `EcFanMode` (`Auto` / `Performance` / `Manual`), `ManualFanDuty` gated on Manual Mode and clamped to 10–100% (in `SetupManagerVfr.Vfr` / `PlatformEnvHookLib.c`), and live EC temperature/fan duty/RPM readout in the Setup header. |
+| **Live PMCF tuner** | [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Flattens Setup into **Hardware & Tuning**, exposes Platform/Voltage/Clock Gating menus, and adds live SPI NOR `csu_pm_config.bin` (`0x3FC000`) tuning for 100 MHz DVFS steps, Vmin margin, NoC idle gating, SPT TDP limits, and SoC thermal trip — with a fail-closed Yes/No confirmation modal, bounds clamping, bit-exact CRC readback verification, and factory restore *(OPI6 Plus flash layout only)*. |
 | **Headless one-shot flasher** | [`tools/flash-opi6.sh`](tools/flash-opi6.sh) | Stages `opi6plus_2026Q3.bin` and `FlashUpdate.efi` onto a `systemd-boot` ESP, verifies SHA-256 digests, arms a one-shot UEFI Shell `startup.nsh` that restores `loader.conf` and flashes SPI NOR, and reboots automatically. |
 
 See [`tools/ui/README.md`](tools/ui/README.md) for UI customization, QEMU preview, and headless flashing usage.
@@ -68,9 +70,13 @@ See [`tools/ui/README.md`](tools/ui/README.md) for UI customization, QEMU previe
     boards, where the x8 root port drives an x4 M.2 slot
   * PPTT drops zero-sized Hayes L2 cache nodes and invalid processor
     container IDs
-  * GPU `_CCA` set to 0 (the Mali GPU does not snoop CPU caches)
-  * AMTX/RMTX hardware mutex loops exit as soon as the mutex state matches
-  * NVMe controllers are shut down at ExitBootServices
+  * GPU `_CCA` set to 0 (`0016`: the Mali GPU does not snoop CPU caches)
+  * `AMTX`/`RMTX` hardware mutex loops exit as soon as the mutex state matches, with `SMTX(Arg0,Arg1)` preserved in `RMTX` unlock (`0017`)
+  * NVMe controllers are shut down at `ExitBootServices` (`0018`)
+  * CPU thermal zone `SWIT` switch-on trip raised from 60 °C to 75 °C on `TZB0`/`TZB1`/`TZM0`/`TZM1` (`0019`)
+* **Orange Pi 6 Plus ACPI fixes** in `edk2-project/Platform/CIX/Sky1/OPI6Plus`:
+  * `DP04` PS185 DP-to-HDMI bridge properties enabled in `ACPI/LinuxAcpiConfig.h`
+  * `PD00`/`PD01` shared `GpioInt` marked as `Shared` in `ACPI/AcpiPlatformTables/Ssdt.asl`
 * **MS-R1 Secure Boot and TPM** (tested with Windows 11; Linux untested):
   Microsoft's PK/KEK/db as the Secure Boot defaults
   ([SecureBootKeys](edk2-project/Platform/CIX/Sky1/SecureBootKeys)), and TPM
@@ -195,8 +201,11 @@ boards/*.yaml                board registry (DSC, package, flash layout, blobs)
 docker/Dockerfile            build container
 edk2, edk2-platforms,        CIX 2026Q3 submodules
 edk2-non-osi
+edk2-project/MdeModulePkg/  drop-in UI overrides (DisplayEngineDxe, UiApp, Boot*UiLib)
 edk2-project/Platform/       board packages
 edk2-project/.../FlashUpdate the open flash tool (UEFI shell); ./build.sh --flash-tool
+tools/flash-opi6.sh          headless one-shot ESP/UEFI Shell flasher for OPI6 Plus
+tools/ui/                    theme compiler, PIL preview, and QEMU UI dev loop
 manifests/                   pins, vendor image and blob hashes, import provenance
 vendor/orangepi/             Orange Pi blobs extracted from the vendor images
 patches/<release>/            patch queues per CIX release, applied by scripts/prepare.py
@@ -210,6 +219,8 @@ docs/                        architecture, provenance, closed firmware, validati
 ```
 
 More detail: [docs/architecture.md](docs/architecture.md),
+[docs/ec-protocol.md](docs/ec-protocol.md),
+[docs/uefi-menu-tree.md](docs/uefi-menu-tree.md),
 [docs/provenance/orangepi.md](docs/provenance/orangepi.md),
 [docs/closed-firmware.md](docs/closed-firmware.md),
 [docs/validation.md](docs/validation.md).
