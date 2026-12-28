@@ -1257,7 +1257,7 @@ under **System Options** (both hidden when `SystemTableSelect == Device Tree`).
   and `QUESTION_MANUAL_FAN_DUTY (0x1852)`; SPI patching in `PmConfigFlash.c`
   requires a fail-closed Yes/No warning confirmation popup and clamps values
   before writing (`ThermalTripC` 75–115 °C, `SptFastPowerMw` 15000–65000 mW,
-  `SptSlowPowerMw` 15000–55000 mW, `SptDieTempC` 60–105 °C, `WdtTimeoutSec`
+  `SptSlowPowerMw` 15000–55000 mW, `SptDieTempC` 70–105 °C, `WdtTimeoutSec`
   5–60 s when non-zero).
 
 ```text
@@ -1297,7 +1297,7 @@ under **System Options** (both hidden when `SystemTableSelect == Device Tree`).
     |            min 75, max 115, step 1, default 105)
     |-- [numeric] PM Watchdog Timeout (0 = Stock 5s) (var WdtTimeoutSec,
     |            flags DISPLAY_UINT_DEC | NUMERIC_SIZE_2,
-    |            min 0, max 120, step 5, default 0)
+    |            min 0, max 60, step 5, default 0)
     |-- subtitle "SPI NOR Flash Actions (0x3FC000)"
     |-- [action] ">>> APPLY PMCF TO SPI FLASH (0x3FC000) <<<"
     |            (flags INTERACTIVE, key QUESTION_PMCF_APPLY_SPI = 0x1850;

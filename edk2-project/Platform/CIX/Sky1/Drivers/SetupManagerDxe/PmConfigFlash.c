@@ -37,7 +37,7 @@
 #define PMCF_SPT_FAST_MAX_MW      65000U
 #define PMCF_SPT_SLOW_MIN_MW      15000U
 #define PMCF_SPT_SLOW_MAX_MW      55000U
-#define PMCF_SPT_DIE_MIN_C        60U
+#define PMCF_SPT_DIE_MIN_C        70U
 #define PMCF_SPT_DIE_MAX_C        105U
 #define PMCF_WDT_MIN_SEC          5U
 #define PMCF_WDT_MAX_SEC          60U

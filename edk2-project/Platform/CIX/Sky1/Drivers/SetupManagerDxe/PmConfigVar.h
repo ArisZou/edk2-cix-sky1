@@ -29,8 +29,8 @@ typedef struct {
   UINT16  SptFastPowerMw;     // 15000..65000 mW
   UINT16  SptSlowPowerMw;     // 15000..55000 mW
   UINT16  SptDieTempC;        // 70..105 C
-  UINT16  WdtTimeoutSec;      // 0 = Auto (Stock 5s), 5..120 s
-  UINT8   ManualFanDuty;      // 0 = Auto 5-Zone Curve, 1..100 = Fixed Duty (%)
+  UINT16  WdtTimeoutSec;      // 0 = Auto (Stock 5s), 5..60 s
+  UINT8   ManualFanDuty;      // 10..100 = Fixed Duty (%) when EcFanMode == 2 (Manual)
 } PM_CONFIG_SETUP_DATA;
 #pragma pack()
 

@@ -106,7 +106,7 @@
         help    = STRING_TOKEN(STR_OC_WDT_HELP),
         flags   = DISPLAY_UINT_DEC | NUMERIC_SIZE_2,
         minimum = 0,
-        maximum = 120,
+        maximum = 60,
         step    = 5,
         default = 0,
       endnumeric;
