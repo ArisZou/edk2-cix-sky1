@@ -1,10 +1,14 @@
 # edk2-cix-sky1-adwaita
 
-A fork of [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) adding a **modular 1080p Adwaita UEFI Setup GUI**, a **~4s QEMU UI dev loop**, and **Orange Pi 6 Plus EC telemetry, fan control & live PMCF tuning** on top of the CIX 2026Q3 BSP.
+An **Orange Pi 6 Plus–focused** fork of [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) adding a **modular 1080p Adwaita UEFI Setup GUI**, a **~4s QEMU UI dev loop**, and **live EC telemetry, fan control & PMCF tuning** on top of the CIX 2026Q3 BSP.
 
-> **Upstream base:** Built on `HeyMeco/edk2-cix-sky1` (ACPI-boot EDK2 firmware for CIX P1 / Sky1 CD8180 boards). All upstream board support, patch queues, and `FlashUpdate.efi` tooling are preserved.
+> **Hardware scope & testing:** The Orange Pi 6 Plus is the only CIX P1 / Sky1 board I own, so all fork additions are developed and hardware-tested exclusively on it (plus AArch64 QEMU for the UI). Upstream board packages and build targets are left intact, but if you are looking for full multi-board support and testing across all Sky1 SBCs (Orion O6/O6N, MS-R1, Orange Pi 6), use [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) — HeyMeco is an Armbian developer with access to all Sky1 boards.
 
 ## What this fork adds
+
+<p align="center">
+  <img src="assets/setup-gui-1080p.png" alt="Orange Pi 6 Plus 1080p Adwaita UEFI Setup GUI" width="900">
+</p>
 
 | Area | Path | Highlights |
 |---|---|---|
