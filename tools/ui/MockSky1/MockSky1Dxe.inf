@@ -1,0 +1,58 @@
+## @file
+#  QEMU-only CIX Sky1 platform mock for exposing SetupManagerDxe.
+#
+#  Installs mock SocInfo, FwVersion and EC platform protocols, an in-memory
+#  SPI NOR flash with a factory PMCF v3.0 blob (for PmConfigFlash.c), and
+#  default PlatformSetupVar / SystemTableVar / PmConfigVar / NetworkStackVar
+#  variables.  Referenced only by the generated Build/ArmVirtUiTest DSC/FDF,
+#  never by a real board build.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = MockSky1Dxe
+  FILE_GUID                      = 4D7E9A12-8B3C-4F5D-A6E2-1C9B7D3F8A45
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = MockSky1DxeEntry
+
+[Sources]
+  MockSky1Dxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  NetworkPkg/NetworkPkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiRuntimeServicesTableLib
+  UefiLib
+
+[Guids]
+  gCixNorFlashDevicePathGuid
+  gPlatformSetupVariableGuid
+  gCixGlobalVariableGuid
+  gEfiNetworkStackSetupGuid
+
+[Protocols]
+  gCixSocInfoProtocolGuid
+  gCixFwVersionProtocolGuid
+  gCixEcPlatformProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiVariableArchProtocolGuid
+  gEfiVariableWriteArchProtocolGuid
+
+[Depex]
+  TRUE

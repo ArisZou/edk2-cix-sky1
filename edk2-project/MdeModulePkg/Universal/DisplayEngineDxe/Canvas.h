@@ -81,6 +81,16 @@ CanvasResetCursor (
   );
 
 VOID
+CanvasRestoreCursor (
+  IN OUT GUI_CANVAS  *Canvas
+  );
+
+VOID
+CanvasClearCursor (
+  IN OUT GUI_CANVAS  *Canvas
+  );
+
+VOID
 CanvasDrawCursor (
   IN OUT GUI_CANVAS  *Canvas,
   IN     INTN        X,
@@ -100,12 +110,24 @@ CanvasPresent (
   );
 
 EFI_STATUS
+CanvasPresentCursor (
+  IN GUI_CANVAS  *Canvas
+  );
+
+EFI_STATUS
 CanvasPresentRect (
   IN GUI_CANVAS  *Canvas,
   IN INTN        X,
   IN INTN        Y,
   IN INTN        W,
   IN INTN        H
+  );
+
+EFI_STATUS
+CanvasSaveScreenshot (
+  IN OUT GUI_CANVAS  *Canvas,
+  OUT CHAR16         *FileName,
+  IN UINTN           FileNameChars
   );
 
 #endif

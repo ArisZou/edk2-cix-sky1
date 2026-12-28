@@ -43,8 +43,9 @@ See [`tools/ui/README.md`](tools/ui/README.md) for UI customization, QEMU previe
 * **Board packages** in `edk2-project/`, which takes precedence over
   `edk2-platforms` in `PACKAGES_PATH`.
 * **A patch queue** for CIX code in [patches/2026Q3/edk2-platforms](patches/2026Q3/edk2-platforms)
-  (and two for EDK2 core in [patches/2026Q3/edk2](patches/2026Q3/edk2), for
-  the MS-R1 Secure Boot defaults and the TPM on the Secure Boot page):
+  (and six for EDK2 core in [patches/2026Q3/edk2](patches/2026Q3/edk2): MS-R1
+  Secure Boot defaults, the TPM on the Secure Boot page, dark-green console
+  colours, serial console default, and widescreen terminal text modes):
   DSDT board-configuration guards used by the Orange Pi boards, plus fixes
   that apply to every board, most of them from
   [Neol00/edk2-cix-unlocked](https://github.com/Neol00/edk2-cix-unlocked):
@@ -65,6 +66,11 @@ See [`tools/ui/README.md`](tools/ui/README.md) for UI customization, QEMU previe
     (ASPM Max Support: Disable / L0s / L1 / L0sL1)
   * Port0 shown as x4 (no X8 width option) on the O6N and the Orange Pi
     boards, where the x8 root port drives an x4 M.2 slot
+  * PPTT drops zero-sized Hayes L2 cache nodes and invalid processor
+    container IDs
+  * GPU `_CCA` set to 0 (the Mali GPU does not snoop CPU caches)
+  * AMTX/RMTX hardware mutex loops exit as soon as the mutex state matches
+  * NVMe controllers are shut down at ExitBootServices
 * **MS-R1 Secure Boot and TPM** (tested with Windows 11; Linux untested):
   Microsoft's PK/KEK/db as the Secure Boot defaults
   ([SecureBootKeys](edk2-project/Platform/CIX/Sky1/SecureBootKeys)), and TPM

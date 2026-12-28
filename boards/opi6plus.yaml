@@ -6,6 +6,8 @@ dsc: Platform/CIX/Sky1/OPI6Plus/OPI6Plus.dsc
 build_dir: OPI6Plus
 package: edk2-project/Platform/CIX/Sky1/OPI6Plus
 fastboot: disable
+pcds:
+  gEfiMdePkgTokenSpaceGuid.PcdUefiVariableDefaultPlatformLangCodes: "en-US;fr-FR;de-DE;es-ES;it-IT;pt-PT"
 flash:
   size: 0x800000
   config_all: edk2-project/Platform/CIX/Sky1/OPI6Plus/spi_flash_config_all.json

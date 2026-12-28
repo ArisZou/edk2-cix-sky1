@@ -27,6 +27,11 @@ GuiConfirmDataChange (
   VOID
   );
 
+BOOLEAN
+GuiConfirmReset (
+  VOID
+  );
+
 EFI_STATUS
 GuiCreatePopup (
   IN  EFI_HII_POPUP_STYLE      PopupStyle,

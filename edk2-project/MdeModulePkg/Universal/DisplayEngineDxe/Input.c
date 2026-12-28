@@ -70,6 +70,12 @@ ClampCursor (
   VOID
   )
 {
+  if (mScreenW < 1) {
+    mScreenW = 1;
+  }
+  if (mScreenH < 1) {
+    mScreenH = 1;
+  }
   if (mMouseX < 0) {
     mMouseX = 0;
   }
@@ -90,12 +96,17 @@ InputInit (
   IN UINTN  ScreenHeight
   )
 {
-  mScreenW   = (INTN)ScreenWidth;
-  mScreenH   = (INTN)ScreenHeight;
+  mScreenW   = (ScreenWidth > 0) ? (INTN)ScreenWidth : 1;
+  mScreenH   = (ScreenHeight > 0) ? (INTN)ScreenHeight : 1;
   mMouseX    = mScreenW / 2;
   mMouseY    = mScreenH / 2;
   mAccX      = 0;
   mAccY      = 0;
+  mPrevLeftBtn  = FALSE;
+  mPrevRightBtn = FALSE;
+  mPrevAbsTouch = FALSE;
+  mPrevAbsAlt   = FALSE;
+  mProbeCounter = 0;
   mSimplePtr = NULL;
   mAbsPtr    = NULL;
   ProbePointers ();
@@ -107,8 +118,12 @@ InputGetCursor (
   OUT INTN  *MouseY
   )
 {
-  *MouseX = mMouseX;
-  *MouseY = mMouseY;
+  if (MouseX != NULL) {
+    *MouseX = mMouseX;
+  }
+  if (MouseY != NULL) {
+    *MouseY = mMouseY;
+  }
 }
 
 VOID
@@ -121,14 +136,20 @@ InputWaitEvent (
   EFI_ABSOLUTE_POINTER_STATE  AbsState;
   EFI_STATUS                  Status;
 
+  if (Event == NULL) {
+    return;
+  }
+
   Event->Type   = GuiInputNone;
   Event->MouseX = mMouseX;
   Event->MouseY = mMouseY;
+  Event->Char   = 0;
 
   while (TRUE) {
     if (gST->ConIn != NULL) {
       Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
       if (!EFI_ERROR (Status)) {
+        Event->Char = Key.UnicodeChar;
         if (Key.ScanCode == SCAN_UP) {
           Event->Type = GuiInputUp;
           return;
@@ -150,13 +171,26 @@ InputWaitEvent (
         } else if (Key.ScanCode == SCAN_ESC) {
           Event->Type = GuiInputEsc;
           return;
+        } else if (Key.ScanCode == SCAN_F9) {
+          Event->Type = GuiInputF9;
+          return;
         } else if (Key.ScanCode == SCAN_F10) {
           Event->Type = GuiInputF10;
+          return;
+        } else if (Key.ScanCode == SCAN_F12) {
+          Event->Type = GuiInputF12;
+          return;
+        } else if (Key.UnicodeChar == 0x0006) {
+          Event->Type = GuiInputSearch;
           return;
         } else if ((Key.UnicodeChar == CHAR_BACKSPACE) || (Key.UnicodeChar == 0x007F)) {
           Event->Type = GuiInputBack;
           return;
-        } else if ((Key.UnicodeChar == CHAR_CARRIAGE_RETURN) || (Key.UnicodeChar == L' ')) {
+        } else if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN) {
+          Event->Type = GuiInputEnter;
+          return;
+        } else if (Key.UnicodeChar == L' ') {
+          Event->Char = L' ';
           Event->Type = GuiInputEnter;
           return;
         } else if ((Key.UnicodeChar == L'+') || (Key.UnicodeChar == L'=')) {
@@ -164,6 +198,11 @@ InputWaitEvent (
           return;
         } else if ((Key.UnicodeChar == L'-') || (Key.UnicodeChar == L'_')) {
           Event->Type = GuiInputMinus;
+          return;
+        } else if ((Key.UnicodeChar >= 0x0020) && (Key.UnicodeChar <= 0x00FF) &&
+                   (Key.UnicodeChar != 0x007F) && (Key.UnicodeChar != 0x00A0))
+        {
+          Event->Type = GuiInputChar;
           return;
         }
       }
@@ -248,8 +287,21 @@ InputWaitEvent (
         BOOLEAN  Moved = FALSE;
 
         if ((SpanX > 0) && (SpanY > 0)) {
-          INTN  NewX = (INTN)(((AbsState.CurrentX - mAbsPtr->Mode->AbsoluteMinX) * (UINT64)(mScreenW - 1)) / SpanX);
-          INTN  NewY = (INTN)(((AbsState.CurrentY - mAbsPtr->Mode->AbsoluteMinY) * (UINT64)(mScreenH - 1)) / SpanY);
+          UINT64  RelX = (AbsState.CurrentX > mAbsPtr->Mode->AbsoluteMinX)
+                         ? (AbsState.CurrentX - mAbsPtr->Mode->AbsoluteMinX) : 0;
+          UINT64  RelY = (AbsState.CurrentY > mAbsPtr->Mode->AbsoluteMinY)
+                         ? (AbsState.CurrentY - mAbsPtr->Mode->AbsoluteMinY) : 0;
+          INTN    NewX;
+          INTN    NewY;
+
+          if (RelX > SpanX) {
+            RelX = SpanX;
+          }
+          if (RelY > SpanY) {
+            RelY = SpanY;
+          }
+          NewX = (INTN)((RelX * (UINT64)(mScreenW - 1)) / SpanX);
+          NewY = (INTN)((RelY * (UINT64)(mScreenH - 1)) / SpanY);
           if ((NewX != mMouseX) || (NewY != mMouseY)) {
             mMouseX = NewX;
             mMouseY = NewY;

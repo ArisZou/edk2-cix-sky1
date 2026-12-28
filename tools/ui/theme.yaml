@@ -18,8 +18,10 @@ colors:
   text_primary:   "#ECF0F5"
   text_secondary: "#9AA6B8"
   text_dim:       "#636E7E"
-  cursor_fill:    "#FFFFFF"
-  cursor_outline: "#101010"
+  cursor_fill:       "#FFFFFF"
+  cursor_outline:    "#101010"
+  scrollbar_track:   "#161B23"
+  scrollbar_thumb:   "#4A5668"
 
 layout:
   header_height: 84

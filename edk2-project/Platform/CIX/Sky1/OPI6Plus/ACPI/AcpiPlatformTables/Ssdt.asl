@@ -576,8 +576,10 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 CR = Local0
                 AR = (Arg0 & 0x03FF)
                 Local3 = Zero
-                While ((Arg1 != Zero))
+                Local2 = 0x000F4240
+                While (((Arg1 != Zero) && Local2))
                 {
+                    Local2--
                     Local0 = ISR /* \_SB_.EC0_.ISR_ */
                     ISR = Local0
                     If ((Local0 & 0x08))
@@ -642,6 +644,11 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                         Arg1 -= One
                         Local5 -= One
                     }
+                }
+
+                If ((Arg1 != Zero))
+                {
+                    Return (0x02)
                 }
 
                 Return (Zero)
@@ -783,14 +790,23 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
             {
                 Local0 = CR /* \_SB_.EC0_.CR__ */
                 CR = (Local0 | 0x40)
-                While ((CR & 0x40)){}
+                Local0 = 0x000F4240
+                While (((CR & 0x40) && Local0))
+                {
+                    Local0--
+                }
             }
 
             Method (TRAS, 4, Serialized)
             {
-                Acquire (ECMX, 0xFFFF)
+                If (Acquire (ECMX, 0x03E8))
+                {
+                    Return (One)
+                }
+
                 If (\_SB.AMTX (\_SB.I2C6.MXID, 0x1A))
                 {
+                    Release (ECMX)
                     Return (One)
                 }
 
@@ -828,6 +844,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                     Return (One)
                 }
 
+                STOP ()
                 \_SB.RMTX (\_SB.I2C6.MXID, 0x1A)
                 Release (ECMX)
                 CreateByteField (Arg2, One, LENG)
@@ -1027,7 +1044,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                     /* 0008 */  0x01, 0x00                                       // ..
                 })
                 Name (BUF1, Buffer (0x0A){})
-                TRAS (BUF0, SizeOf (BUF0), BUF1, SizeOf (BUF1))
+                Return (TRAS (BUF0, SizeOf (BUF0), BUF1, SizeOf (BUF1)))
             }
 
             Method (SFPW, 3, Serialized)
@@ -1037,7 +1054,10 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                     Return (One)
                 }
 
-                \_SB.EC0.SFMN ()
+                If ((\_SB.EC0.SFMN () != Zero))
+                {
+                    Return (0x02)
+                }
                 Name (BUF0, Buffer (0x0D)
                 {
                     /* 0000 */  0xDA, 0x03, 0x00, 0x00, 0x25, 0x00, 0x00, 0x00,  // ....%...
@@ -1139,29 +1159,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
             Method (_STA, 0, NotSerialized)  // _STA: Status
             {
-                Name (BUF0, Buffer (0x0A)
-                {
-                    /* 0000 */  0xDA, 0x03, 0xF5, 0x06, 0x01, 0x00, 0x00, 0x00,  // ........
-                    /* 0008 */  0x01, 0x00                                       // ..
-                })
-                Name (BUF1, Buffer (0x18){})
-                If ((\_SB.EC0.TRAS (BUF0, SizeOf (BUF0), BUF1, 0x18) == Zero))
-                {
-                    CreateWordField (BUF1, 0x12, FLAG)
-                    Local0 = FLAG /* \_SB_.BAT0._STA.FLAG */
-                    FLAG = (((Local0 & 0xFF) << 0x08) | ((Local0 & 
-                        0xFF00) >> 0x08))
-                    If ((FLAG & 0x02))
-                    {
-                        Return (0x1F)
-                    }
-                    Else
-                    {
-                        Return (0x0F)
-                    }
-                }
-
-                Return (0x0F)
+                Return (Zero)
             }
 
             Name (BIXP, Package (0x15)
@@ -1279,7 +1277,11 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                     BSTP [0x02] = REMC /* \_SB_.BAT0._BST.REMC */
                     BSTP [0x03] = ACUV /* \_SB_.BAT0._BST.ACUV */
                     Local1 = DerefOf (BIXP [0x03])
-                    Local2 = ((REMC * 0x64) / Local1)
+                    Local2 = Zero
+                    If ((Local1 != Zero))
+                    {
+                        Local2 = ((REMC * 0x64) / Local1)
+                    }
                     If ((FLAG & 0x08))
                     {
                         BSTP [Zero] = 0x02
@@ -1403,7 +1405,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                         AddressingMode7Bit, "\\_SB.I2C7",
                         0x00, ResourceConsumer, , Exclusive,
                         )
-                    GpioInt (Level, ActiveLow, Exclusive, PullUp, 0x0000,
+                    GpioInt (Level, ActiveLow, Shared, PullUp, 0x0000,
                         "\\_SB.GPI4", 0x00, ResourceConsumer, ,
                         )
                         {   // Pin list
@@ -1626,7 +1628,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                         AddressingMode7Bit, "\\_SB.I2C7",
                         0x00, ResourceConsumer, , Exclusive,
                         )
-                    GpioInt (Level, ActiveLow, Exclusive, PullUp, 0x0000,
+                    GpioInt (Level, ActiveLow, Shared, PullUp, 0x0000,
                         "\\_SB.GPI4", 0x00, ResourceConsumer, ,
                         )
                         {   // Pin list
@@ -2597,21 +2599,25 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
             Method (SFAT, 0, Serialized)
             {
-                \_SB.SPFA ()
+                \_SB.FAN0.HDTY = 0xFF
+                \_SB.EC0.SFAT ()
             }
 
             Method (SFMT, 0, Serialized)
             {
-                \_SB.SPFM ()
+                \_SB.FAN0.HDTY = 0xFF
+                \_SB.EC0.SFMT ()
             }
 
             Method (SFPF, 0, Serialized)
             {
-                \_SB.SPFP ()
+                \_SB.FAN0.HDTY = 0xFF
+                \_SB.EC0.SFPF ()
             }
 
             Method (SFPW, 3, Serialized)
             {
+                \_SB.FAN0.HDTY = 0xFF
                 Local0 = \_SB.EC0.SFPW (Arg0, Arg1, Arg2)
                 Return (Local0)
             }
@@ -2651,33 +2657,47 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
             })
 
             Name (MFDY, 0xFE)
-            Name (LDTY, 0x19)
+            Name (LDTY, Zero)
+            Name (HDTY, 0xFF)
 
             Method (_FSL, 1, Serialized)
             {
                 If (((MFDY >= One) && (MFDY <= 0x64)))
                 {
                     Local0 = MFDY
+                    Local1 = MFDY
                 }
                 Else
                 {
-                    Local0 = Arg0
+                    Local1 = Arg0
+                    If ((Local1 > 0x64))
+                    {
+                        Local1 = 0x64
+                    }
+                    Local0 = Local1
                     If ((Local0 < 0x19))
                     {
                         Local0 = 0x19
                     }
                 }
 
-                If ((\_SB.EC0.SFPW (Local0, Zero, Zero) == Zero))
+                If ((Local0 != HDTY))
                 {
-                    LDTY = Local0
+                    If ((\_SB.EC0.SFPW (Local0, Zero, Zero) == Zero))
+                    {
+                        HDTY = Local0
+                    }
+                }
+                If ((Local0 == HDTY))
+                {
+                    LDTY = Local1
                 }
             }
 
             Name (FSTP, Package (0x03)
             {
                 Zero,
-                0x19,
+                Zero,
                 0xFFFFFFFF
             })
 
@@ -2687,9 +2707,6 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                 {
                     LDTY = MFDY
                 }
-                // Poll EC to keep health check active, but report commanded LDTY
-                // so 1% EC PWM rounding (25% -> 24%) cannot trap step_wise at 24 -> 25.
-                \_SB.EC0.GFPW (Zero, Zero)
                 FSTP [One] = LDTY
                 FSTP [0x02] = 0xFFFFFFFF
                 Return (FSTP)
@@ -2811,7 +2828,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
                     Package (0x02)
                     {
-                        "enable-active_high", 
+                        "enable-active-high", 
                         One
                     }, 
 
@@ -2889,7 +2906,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
                     Package (0x02)
                     {
-                        "enable-active_high", 
+                        "enable-active-high", 
                         One
                     }, 
 
@@ -2967,7 +2984,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
                     Package (0x02)
                     {
-                        "enable-active_high", 
+                        "enable-active-high", 
                         One
                     }, 
 

@@ -46,4 +46,16 @@ FontDrawStringWrapped (
   IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
   );
 
+VOID
+FontDrawStringWrappedClipped (
+  IN OUT GUI_CANVAS                     *Canvas,
+  IN     INTN                           X,
+  IN     INTN                           Y,
+  IN     INTN                           MaxWidth,
+  IN     INTN                           MaxHeight,
+  IN     CONST CHAR16                   *Str,
+  IN     INTN                           Scale,
+  IN     EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Color
+  );
+
 #endif

@@ -126,12 +126,14 @@ PatchSsdtFanDutyTable (
   UINT32                       Idx;
   BOOLEAN                      Patched = FALSE;
 
-  if ((Table == NULL) || (Table->Length < sizeof (EFI_ACPI_DESCRIPTION_HEADER) + 7)) {
+  if ((Table == NULL) || (Duty < 1) || (Duty > 100) || (Table->Length < sizeof (EFI_ACPI_DESCRIPTION_HEADER) + 7)) {
     return;
   }
 
   Hdr = (EFI_ACPI_DESCRIPTION_HEADER *)Table;
-  if (Hdr->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) {
+  if ((Hdr->Signature != SIGNATURE_32 ('S', 'S', 'D', 'T')) ||
+      (Hdr->OemTableId != SIGNATURE_64 ('S', 'K', 'Y', '1', 'E', 'D', 'K', '2')))
+  {
     return;
   }
 
@@ -158,6 +160,37 @@ PatchSsdtFanDutyTable (
   }
 }
 
+STATIC UINT8
+GetActiveSsdtFanDuty (
+  VOID
+  )
+{
+  EFI_STATUS           Status;
+  UINTN                VarSize;
+  PLATFORM_SETUP_DATA  PlatformSetupVar;
+  UINT8                Duty;
+
+  ZeroMem (&PlatformSetupVar, sizeof (PlatformSetupVar));
+  VarSize = sizeof (PLATFORM_SETUP_DATA);
+  Status  = gRT->GetVariable (
+                   PLATFORM_SETUP_VAR,
+                   &gPlatformSetupVariableGuid,
+                   NULL,
+                   &VarSize,
+                   &PlatformSetupVar
+                   );
+  if (EFI_ERROR (Status) || (PlatformSetupVar.EcFanMode != 2)) {
+    return 0xFE;
+  }
+
+  Duty = GetManualFanDutySetting ();
+  if (Duty < 10) {
+    Duty = 10;
+  }
+
+  return Duty;
+}
+
 STATIC EFI_STATUS
 EFIAPI
 OnAcpiTableNotify (
@@ -166,7 +199,7 @@ OnAcpiTableNotify (
   IN UINTN                   TableKey
   )
 {
-  PatchSsdtFanDutyTable (Table, GetManualFanDutySetting ());
+  PatchSsdtFanDutyTable (Table, GetActiveSsdtFanDuty ());
   return EFI_SUCCESS;
 }
 
@@ -190,7 +223,7 @@ AcpiSdtReadyNotify (
     return;
   }
 
-  Duty = GetManualFanDutySetting ();
+  Duty = GetActiveSsdtFanDuty ();
   for (Index = 0; ; Index++) {
     Status = AcpiSdt->GetAcpiTable (Index, &Table, &Version, &TableKey);
     if (EFI_ERROR (Status)) {
@@ -225,10 +258,22 @@ InitEcDefaultSetting (
     return;
   }
 
-  {
-    UINT8  ManualDuty = GetManualFanDutySetting ();
-    if ((ManualDuty >= 1) && (ManualDuty <= 100)) {
-      ZeroMem (&Params, sizeof (Params));
+  ZeroMem (&Params, sizeof (Params));
+
+  switch (ConfigData->PlatConfig->EcFanMode) {
+    case 0: // auto mode
+      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_AUTO;
+      break;
+    case 1: // performance mode
+      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_PERF;
+      break;
+    case 2: // manual mode
+    {
+      UINT8  ManualDuty = GetManualFanDutySetting ();
+      if (ManualDuty < 10) {
+        ManualDuty = 10;
+      }
+
       Params.ThermalAutoFanCtl.FanAutoFlg = 0; // manual mode
       Status = Ec->Transfer (Ec, EC_COMMAND_SET_THERMAL_AUTO_FAN_CTL, &Params, NULL);
       DEBUG ((DEBUG_INFO, "EC Set Manual Fan mode Status:%r\n", Status));
@@ -241,15 +286,6 @@ InitEcDefaultSetting (
       DEBUG ((DEBUG_INFO, "EC Set Manual Fan Duty %u%% Status:%r\n", ManualDuty, Status));
       return;
     }
-  }
-
-  switch (ConfigData->PlatConfig->EcFanMode) {
-    case 0: // auto mode
-      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_AUTO;
-      break;
-    case 1: // performance mode
-      Params.ThermalAutoFanCtl.FanAutoFlg = EC_FAN_MODE_PERF;
-      break;
     default:
       DEBUG ((DEBUG_INFO, "Undefined EC fan mode! mode=%d \n", ConfigData->PlatConfig->EcFanMode));
       return;
@@ -632,29 +668,40 @@ UpdateFastbootSN (
 {
   EFI_STATUS                  Status;
   CHAR8                       *SysSnPtr;
-  CHAR16                      *SysSnPtr16;
+  CHAR8                       *SysSnVar;
   UINTN                       SysSnSize;
   CIX_FASTBOOT_INFO_PROTOCOL  *FastbootInfo;
 
   Status = GetVariable2 (
                          L"SystemSN",
                          &gCixGPNVGuid,
-                         (VOID **)&SysSnPtr16,
+                         (VOID **)&SysSnVar,
                          &SysSnSize
                          );
 
   if (!EFI_ERROR (Status)) {
+    if (SysSnVar == NULL) {
+      return EFI_SUCCESS;
+    }
+
     Status = gBS->LocateProtocol (&gCixFastbootInfoProtocolGuid, NULL, (VOID **)&FastbootInfo);
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "Can not locate fastboot info protocal!\n"));
+      FreePool (SysSnVar);
       return Status;
     }
-    SysSnPtr            = AllocateZeroPool (SysSnSize+1);
-    UnicodeToAscii (SysSnPtr16, SysSnSize, SysSnPtr);
-    SysSnPtr[SysSnSize] = 0;
+
+    SysSnPtr = AllocateZeroPool (SysSnSize + 1);
+    if (SysSnPtr == NULL) {
+      FreePool (SysSnVar);
+      return EFI_OUT_OF_RESOURCES;
+    }
+
+    CopyMem (SysSnPtr, SysSnVar, SysSnSize);
+    SysSnPtr[SysSnSize] = '\0';
     FastbootInfo->StrSerialNumber = SysSnPtr;
 
-    FreePool (SysSnPtr16);
+    FreePool (SysSnVar);
   }
 
   return EFI_SUCCESS;
