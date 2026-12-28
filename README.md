@@ -1,9 +1,22 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+# edk2-cix-sky1-adwaita
 
-# edk2-cix-sky1
+A fork of [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) adding a **modular 1080p Adwaita UEFI Setup GUI**, a **~4s QEMU UI dev loop**, and **Orange Pi 6 Plus EC telemetry, fan control & live PMCF tuning** on top of the CIX 2026Q3 BSP.
 
-UEFI firmware (EDK2) for CIX P1 / Sky1 (CD8180) boards, built from one tree
-on top of the CIX 2026Q3 BSP and booting operating systems through **ACPI**.
+> **Upstream base:** Built on `HeyMeco/edk2-cix-sky1` (ACPI-boot EDK2 firmware for CIX P1 / Sky1 CD8180 boards). All upstream board support, patch queues, and `FlashUpdate.efi` tooling are preserved.
+
+## What this fork adds
+
+| Area | Path | Highlights |
+|---|---|---|
+| **1080p Adwaita Setup GUI** | [`DisplayEngineDxe`](edk2-project/MdeModulePkg/Universal/DisplayEngineDxe) | Zero-patch `PACKAGES_PATH` drop-in replacement (no core `edk2` edits). Anti-aliased bitmap typography, dirty-rect 60 FPS USB mouse/tablet cursor tracking, pill toggles, and modal dropdown/numeric steppers. |
+| **Theme compiler & QEMU loop** | [`tools/ui/`](tools/ui) | `theme.yaml` → `build_theme.py` compiles colors, layout metrics, and TTF glyphs into `Theme.h` + `FontAtlas.h`. `./tools/ui/run-qemu.sh` builds `ArmVirtQemu` (AArch64) incrementally and boots into the 1920×1080 Setup GUI in ~4 seconds. |
+| **OPI6 Plus EC telemetry & fan curve** | [`OPI6Plus`](edk2-project/Platform/CIX/Sky1/OPI6Plus), [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Native ACPI 4.0+ fine-grain fan control (`\_SB.FAN0`, 25% quiet floor, 5-zone thermal stepping) and live EC temperature/fan duty readout in the Setup header. |
+| **Live PMCF tuner** | [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Unlocks hidden Platform/Voltage Setup menus and adds live SPI NOR `csu_pm_config.bin` (`0x3FC000`) tuning for 100 MHz DVFS steps, Vmin margin, NoC idle gating, SPT TDP limits, and SoC thermal trip — with bit-exact CRC readback verification and factory restore *(OPI6 Plus flash layout only)*. |
+| **Headless one-shot flasher** | [`tools/flash-opi6.sh`](tools/flash-opi6.sh) | Stages `opi6plus_2026Q3.bin` and `FlashUpdate.efi` onto a `systemd-boot` ESP, verifies SHA-256 digests, arms a one-shot UEFI Shell `startup.nsh` that restores `loader.conf` and flashes SPI NOR, and reboots automatically. |
+
+See [`tools/ui/README.md`](tools/ui/README.md) for UI customization, QEMU preview, and headless flashing usage.
+
+## Upstream base & supported boards
 
 | Board | ID | Board package | Board support from |
 |---|---|---|---|
@@ -73,22 +86,6 @@ hashes in [manifests/blobs](manifests/blobs):
   Minisforum's public `edk2-non-osi` tree are signed with a different root key
   and do not boot retail boards.
 
-## Fork Additions (`feat/gui-display-engine`)
-
-This fork extends upstream `HeyMeco/edk2-cix-sky1` with a modular 1080p UEFI Setup GUI, fast QEMU UI iteration, and Orange Pi 6 Plus hardware telemetry/tuning:
-
-<p align="center">
-  <img src="assets/setup-gui-1080p.png" alt="Orange Pi 6 Plus 1080p Adwaita UEFI Setup GUI" width="900">
-</p>
-
-* **Modular 1080p Adwaita UEFI Setup GUI** ([DisplayEngineDxe](edk2-project/MdeModulePkg/Universal/DisplayEngineDxe)): zero-patch `PACKAGES_PATH` drop-in replacement for upstream `DisplayEngineDxe` (no core `edk2` modifications) featuring anti-aliased bitmap typography, dirty-rect 60 FPS USB mouse/tablet cursor tracking, pill toggle switches, and modal dropdown/numeric steppers.
-* **Declarative Theme Compiler & ~4s QEMU Dev Loop** ([tools/ui/](tools/ui)): `theme.yaml` -> `build_theme.py` compiles colors, layout metrics, and TTF glyphs into `Theme.h` + `FontAtlas.h`; `./tools/ui/run-qemu.sh` builds `ArmVirtQemu` (AArch64) incrementally inside the container and boots straight into the 1920x1080 Setup GUI in ~4 seconds.
-* **Orange Pi 6 Plus Telemetry, Fan Curve & PMCF Tuner** ([OPI6Plus](edk2-project/Platform/CIX/Sky1/OPI6Plus), [SetupManagerDxe](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe)):
-  * Native ACPI 4.0+ fine-grain fan control (`\_SB.FAN0`, 25% quiet floor, 5-zone thermal stepping) and live EC temperature/fan duty readout in the Setup header.
-  * Unlocked hidden Platform/Voltage Setup menus and a live SPI NOR `csu_pm_config.bin` (`0x3FC000`) tuner for 100 MHz DVFS steps, Vmin margin, NoC idle gating, SPT TDP limits, and SoC thermal trip with bit-exact CRC readback verification and factory stock restore *(Orange Pi 6 Plus flash layout only)*.
-* **Headless One-Shot Flasher** ([tools/flash-opi6.sh](tools/flash-opi6.sh)): stages `opi6plus_2026Q3.bin` and `FlashUpdate.efi` onto a `systemd-boot` ESP, verifies SHA-256 digests, arms a one-shot UEFI Shell `startup.nsh` that restores `loader.conf` and flashes SPI NOR, and reboots automatically.
-
-See [tools/ui/README.md](tools/ui/README.md) for UI customization, QEMU preview, and headless flashing usage.
 
 ## Building locally
 
@@ -97,8 +94,8 @@ arm64 or x86_64 host. The build runs inside a Debian 12 container with the Arm
 GNU toolchain 10.2-2020.11 and ACPICA R2024_12_12 ([docker/Dockerfile](docker/Dockerfile)).
 
 ```sh
-git clone --recurse-submodules https://github.com/HeyMeco/edk2-cix-sky1.git
-cd edk2-cix-sky1
+git clone --recurse-submodules https://github.com/ArisZou/edk2-cix-sky1-adwaita.git
+cd edk2-cix-sky1-adwaita
 
 ./build.sh --list                    # boards
 ./build.sh orion-o6 ms-r1            # one or more boards
