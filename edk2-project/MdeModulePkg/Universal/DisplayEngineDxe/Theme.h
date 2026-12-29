@@ -1,5 +1,5 @@
 /** @file
-  AUTO-GENERATED from tools/ui/theme.yaml — edit theme.yaml and run build_theme.py.
+  AUTO-GENERATED from tools/theme.yaml — edit theme.yaml and run build_theme.py.
 **/
 
 #ifndef GUI_THEME_H_

@@ -265,21 +265,38 @@ CreateSetupManagerForm (
   //
   StartOpCodeHandle = HiiAllocateOpCodeHandle ();
   ASSERT (StartOpCodeHandle != NULL);
+  if (StartOpCodeHandle == NULL) {
+    return;
+  }
 
   EndOpCodeHandle = HiiAllocateOpCodeHandle ();
   ASSERT (EndOpCodeHandle != NULL);
+  if (EndOpCodeHandle == NULL) {
+    HiiFreeOpCodeHandle (StartOpCodeHandle);
+    return;
+  }
 
   //
   // Create Hii Extend Label OpCode as the start opcode
   //
-  StartLabel               = (EFI_IFR_GUID_LABEL *)HiiCreateGuidOpCode (StartOpCodeHandle, &gEfiIfrTianoGuid, NULL, sizeof (EFI_IFR_GUID_LABEL));
+  StartLabel = (EFI_IFR_GUID_LABEL *)HiiCreateGuidOpCode (StartOpCodeHandle, &gEfiIfrTianoGuid, NULL, sizeof (EFI_IFR_GUID_LABEL));
+  if (StartLabel == NULL) {
+    HiiFreeOpCodeHandle (StartOpCodeHandle);
+    HiiFreeOpCodeHandle (EndOpCodeHandle);
+    return;
+  }
   StartLabel->ExtendOpCode = EFI_IFR_EXTEND_OP_LABEL;
   StartLabel->Number       = LABEL_PRIVATE_FORM_LIST;
 
   //
   // Create Hii Extend Label OpCode as the end opcode
   //
-  EndLabel               = (EFI_IFR_GUID_LABEL *)HiiCreateGuidOpCode (EndOpCodeHandle, &gEfiIfrTianoGuid, NULL, sizeof (EFI_IFR_GUID_LABEL));
+  EndLabel = (EFI_IFR_GUID_LABEL *)HiiCreateGuidOpCode (EndOpCodeHandle, &gEfiIfrTianoGuid, NULL, sizeof (EFI_IFR_GUID_LABEL));
+  if (EndLabel == NULL) {
+    HiiFreeOpCodeHandle (StartOpCodeHandle);
+    HiiFreeOpCodeHandle (EndOpCodeHandle);
+    return;
+  }
   EndLabel->ExtendOpCode = EFI_IFR_EXTEND_OP_LABEL;
   EndLabel->Number       = LABEL_PRIVATE_FORM_END;
 
@@ -464,7 +481,7 @@ InitializeHardwareInfo (
   CIX_SOC_INFO_PROTOCOL  *pCixSocInfoProtocol = NULL;
   EC_PLATFORM_PROTOCOL   *pEcPlatformProtocol = NULL;
   EC_RESPONSE            EcResponse;
-  CHAR8                  DateBuf[11]   = { 0 };
+  CHAR8                  DateBuf[32]   = { 0 };
   CHAR16                 NewString[64] = { 0 };
   PMIC_VERSION_INFO      PmicVerInfo;
   UINT8                  Index;
@@ -587,9 +604,22 @@ InitializeHardwareInfo (
 
   Status = CsuPmMsgGetPmicVersion (&PmicVerInfo);
   if (Status == EFI_SUCCESS) {
+    UINTN  Offset = 0;
+    UINTN  Count  = PmicVerInfo.Count;
+
+    if (Count > ARRAY_SIZE (PmicVerInfo.Version)) {
+      Count = ARRAY_SIZE (PmicVerInfo.Version);
+    }
+
     ZeroMem (NewString, sizeof (NewString));
-    for (Index = 0; Index < PmicVerInfo.Count; Index++) {
-      UnicodeSPrint ((CHAR16 *)NewString, sizeof (NewString), L"%s%x.%x ", NewString, (PmicVerInfo.Version[Index] >> 8) & 0xFF, PmicVerInfo.Version[Index] & 0xFF);
+    for (Index = 0; (Index < Count) && (Offset < (ARRAY_SIZE (NewString) - 1)); Index++) {
+      Offset += UnicodeSPrint (
+                  NewString + Offset,
+                  sizeof (NewString) - (Offset * sizeof (CHAR16)),
+                  L"%x.%x ",
+                  (PmicVerInfo.Version[Index] >> 8) & 0xFF,
+                  PmicVerInfo.Version[Index] & 0xFF
+                  );
     }
 
     HiiSetString (HiiHandle, STRING_TOKEN (STR_PMIC_VER_VALUE), NewString, NULL);
@@ -659,57 +689,65 @@ GetFirmwareVersionInfo (
     return;
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerSE, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerSE, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_SE_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_SE_VER_VALUE), L"N/A", NULL);
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerPBL, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerPBL, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_PBL_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_PBL_VER_VALUE), L"N/A", NULL);
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerATF, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerATF, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_ATF_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_ATF_VER_VALUE), L"N/A", NULL);
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerPM, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerPM, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_PM_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_PM_VER_VALUE), L"N/A", NULL);
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerTEE, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerTEE, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_TEE_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_TEE_VER_VALUE), L"N/A", NULL);
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerUEFI, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerUEFI, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_UEFI_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_UEFI_VER_VALUE), L"N/A", NULL);
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerSTMM, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerSTMM, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_STMM_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_STMM_VER_VALUE), L"N/A", NULL);
   }
 
-  Status = pFwVerProtocol->GetFwVersion (FwVerEC, &pFwVerBuff, &FwVerSize);
-  if (!EFI_ERROR (Status)) {
+  pFwVerBuff = NULL;
+  Status     = pFwVerProtocol->GetFwVersion (FwVerEC, &pFwVerBuff, &FwVerSize);
+  if (!EFI_ERROR (Status) && (pFwVerBuff != NULL)) {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_EC_VER_VALUE), pFwVerBuff, NULL);
   } else {
     HiiSetString (HiiHandle, STRING_TOKEN (STR_EC_VER_VALUE), L"N/A", NULL);
@@ -746,6 +784,9 @@ SetupManagerDxeEntryPoint (
                   NULL
                   );
   ASSERT_EFI_ERROR (Status);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
 
   //
   // Publish our HII data.
@@ -758,6 +799,9 @@ SetupManagerDxeEntryPoint (
                                      NULL
                                      );
   ASSERT (gSetupManagerPrivate.HiiHandle != NULL);
+  if (gSetupManagerPrivate.HiiHandle == NULL) {
+    return EFI_OUT_OF_RESOURCES;
+  }
 
   //
   // The device manager form contains a page listing all the network

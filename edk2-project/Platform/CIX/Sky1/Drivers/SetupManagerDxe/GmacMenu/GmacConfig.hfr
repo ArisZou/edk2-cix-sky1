@@ -11,7 +11,7 @@
 
       oneof varid   = PlatformSetupVar.GmacEnable[0],
         prompt      = STRING_TOKEN(STR_GMAC0_PROMPT),
-        help        = STRING_TOKEN(STR_GMAC1_PROMPT_HELP),
+        help        = STRING_TOKEN(STR_GMAC0_PROMPT_HELP),
         default     = FixedPcdGetBool (PcdGmac0Enable),
         option text = STRING_TOKEN(STR_DISABLED), value = 0, flags = RESET_REQUIRED;
         option text = STRING_TOKEN(STR_ENABLED),  value = 1, flags = RESET_REQUIRED;

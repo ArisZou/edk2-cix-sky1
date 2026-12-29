@@ -1,5 +1,5 @@
 /** @file
-  AUTO-GENERATED anti-aliased TTF font atlas from tools/ui/theme.yaml.
+  AUTO-GENERATED anti-aliased TTF font atlas from tools/theme.yaml.
 **/
 
 #ifndef GUI_FONT_ATLAS_H_

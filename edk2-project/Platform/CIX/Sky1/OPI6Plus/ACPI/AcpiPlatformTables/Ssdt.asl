@@ -2662,7 +2662,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
             Method (_FSL, 1, Serialized)
             {
-                If (((MFDY >= One) && (MFDY <= 0x64)))
+                If (((MFDY >= 0x0A) && (MFDY <= 0x64)))
                 {
                     Local0 = MFDY
                     Local1 = MFDY
@@ -2703,7 +2703,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
 
             Method (_FST, 0, Serialized)
             {
-                If (((MFDY >= One) && (MFDY <= 0x64)))
+                If (((MFDY >= 0x0A) && (MFDY <= 0x64)))
                 {
                     LDTY = MFDY
                 }

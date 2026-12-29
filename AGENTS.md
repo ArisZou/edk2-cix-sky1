@@ -31,11 +31,11 @@ Repository rules and workflow notes for `edk2-cix-sky1-adwaita`.
   ```
 - Fast UI iteration loop:
   ```sh
-  python3 tools/ui/build_theme.py && \
-  ./tools/ui/preview.py && \
-  ./tools/ui/run-qemu.sh
+  python3 tools/build_theme.py && \
+  ./tools/preview.py && \
+  ./tools/run-qemu.sh
   ```
-  Pass `--reset-vars` to `./tools/ui/run-qemu.sh` to recreate persistent variables and boot entries.
+  Pass `--reset-vars` to `./tools/run-qemu.sh` to recreate persistent variables and boot entries.
 
 ## Shell Formatting
 - Chain multiline shell commands with `&& \` (for Termux pasting).

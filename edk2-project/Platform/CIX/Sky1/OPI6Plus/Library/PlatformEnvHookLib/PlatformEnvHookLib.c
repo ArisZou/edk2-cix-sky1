@@ -16,7 +16,6 @@
 #include <Protocol/I2cDevicePath.h>
 #include <Protocol/FastbootInfoProtocal.h>
 #include <Library/CixSipLib.h>
-#include <Library/EcLib.h>
 #include <Library/MailBoxLib.h>
 #include <Library/CixFwBootPerfLib.h>
 #include <Library/CixPostCodeLib.h>
@@ -105,7 +104,7 @@ GetManualFanDutySetting (
                   &Cfg
                   );
   if (EFI_ERROR (Status)) {
-    return 0;
+    return 35;
   }
 
   if (Cfg.ManualFanDuty > 100) {
@@ -126,7 +125,7 @@ PatchSsdtFanDutyTable (
   UINT32                       Idx;
   BOOLEAN                      Patched = FALSE;
 
-  if ((Table == NULL) || (Duty < 1) || (Duty > 100) || (Table->Length < sizeof (EFI_ACPI_DESCRIPTION_HEADER) + 7)) {
+  if ((Table == NULL) || (Duty < 10) || (Duty > 100) || (Table->Length < sizeof (EFI_ACPI_DESCRIPTION_HEADER) + 7)) {
     return;
   }
 
@@ -251,6 +250,9 @@ InitEcDefaultSetting (
   ENV_HOOK_PARAMS_DATA_BLOCK  *ConfigData;
 
   ConfigData = (ENV_HOOK_PARAMS_DATA_BLOCK *)Context;
+  if ((ConfigData == NULL) || (ConfigData->PlatConfig == NULL)) {
+    return;
+  }
 
   Status = gBS->LocateProtocol (&gCixEcPlatformProtocolGuid, NULL, (VOID **)&Ec);
   if (EFI_ERROR (Status)) {
@@ -461,7 +463,7 @@ OnboardDevicePowerOff (
 
   DEBUG ((DEBUG_INFO, "[%a] EntryPoint\n", __FUNCTION__));
 
-  if (ConfigData == NULL) {
+  if ((ConfigData == NULL) || (ConfigData->PlatConfig == NULL)) {
     DebugPrint (DEBUG_ERROR, "ConfigData point is NULL");
     return EFI_OUT_OF_RESOURCES;
   }

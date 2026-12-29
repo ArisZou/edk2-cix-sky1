@@ -26,7 +26,7 @@
 #include <Protocol/SocInfoProtocol.h>
 #include <PlatformSetupVar.h>
 
-#include "../../../edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe/PmConfigVar.h"
+#include "../../edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe/PmConfigVar.h"
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>

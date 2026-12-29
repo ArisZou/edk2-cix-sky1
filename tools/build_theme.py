@@ -3,7 +3,7 @@ from pathlib import Path
 import yaml
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 CFG_PATH = Path(__file__).resolve().parent / "theme.yaml"
 OUT_DIR = ROOT / "edk2-project/MdeModulePkg/Universal/DisplayEngineDxe"
 

@@ -129,7 +129,7 @@ suppressif FALSE;
 
       goto CLOCK_GATING_CONTROL_FORM_ID,
         prompt = STRING_TOKEN(STR_CLOCK_GATING_CONTROL_FORM_TITLE),
-        help   = STRING_TOKEN(STR_DEVICE_POWER_CONTROL_FORM_TITLE_HELP);
+        help   = STRING_TOKEN(STR_CLOCK_GATING_CONTROL_FORM_TITLE_HELP);
 endif;
 
     subtitle text = STRING_TOKEN(STR_SECTION_SYSTEM_OPTIONS);
@@ -165,7 +165,7 @@ endif;
           ideqval Date.Month == 2
           AND
           NOT
-          ideqvallist Date.Year == 2004 2008 20012 20016 2020 2024 2028 2032 2036
+          ideqvallist Date.Year == 2004 2008 2012 2016 2020 2024 2028 2032 2036
         endif;
 
       enddate;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="${EDK2CIX_IMAGE:-edk2-cix-build}"
 TAG="$(sha256sum "$ROOT/docker/Dockerfile" | cut -c1-12)"
 
