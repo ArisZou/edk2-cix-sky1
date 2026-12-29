@@ -2,7 +2,7 @@
 
 This directory provides a desktop iteration workflow for the zero-patch `DisplayEngineDxe` replacement in `edk2-project/MdeModulePkg/Universal/DisplayEngineDxe/` (plus companion drop-in overrides for `UiApp`, `BootManagerUiLib`, and `BootMaintenanceManagerUiLib`).
 
-![1080p Adwaita UEFI Setup GUI](../../assets/setup-gui-1080p.png)
+![Adwaita UEFI Setup GUI](../../assets/setup-gui-1080p.png)
 
 ## Files
 

@@ -1,6 +1,6 @@
 # edk2-cix-sky1-adwaita
 
-An **Orange Pi 6 Plus–focused** fork of [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) adding a **modular 1080p Adwaita UEFI Setup GUI**, a **~4s QEMU UI dev loop**, and **live EC telemetry, fan control & PMCF tuning** on top of the CIX 2026Q3 BSP.
+An **Orange Pi 6 Plus–focused** fork of [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) adding a **modular Adwaita UEFI Setup GUI**, a **~4s QEMU UI dev loop**, and **live EC telemetry, fan control & PMCF tuning** on top of the CIX 2026Q3 BSP.
 
 > **Hardware scope & testing:** The Orange Pi 6 Plus is the only CIX P1 / Sky1 board I own, so all fork additions are developed and hardware-tested exclusively on it (plus AArch64 QEMU for the UI). Upstream board packages and build targets are left intact, but if you are looking for full multi-board support and testing across all Sky1 SBCs (Orion O6/O6N, MS-R1, Orange Pi 6), use [HeyMeco/edk2-cix-sky1](https://github.com/HeyMeco/edk2-cix-sky1) — HeyMeco is an Armbian developer with access to all Sky1 boards.
 
@@ -9,12 +9,12 @@ An **Orange Pi 6 Plus–focused** fork of [HeyMeco/edk2-cix-sky1](https://github
 ## What this fork adds
 
 <p align="center">
-  <img src="assets/setup-gui-1080p.png" alt="Orange Pi 6 Plus 1080p Adwaita UEFI Setup GUI" width="900">
+  <img src="assets/setup-gui-1080p.png" alt="Orange Pi 6 Plus Adwaita UEFI Setup GUI" width="900">
 </p>
 
 | Area | Path | Highlights |
 |---|---|---|
-| **1080p Adwaita Setup GUI** | [`MdeModulePkg`](edk2-project/MdeModulePkg) (`DisplayEngineDxe`, `UiApp`, `BootManagerUiLib`, `BootMaintenanceManagerUiLib`) | Zero-patch `PACKAGES_PATH` drop-in replacement (no core `edk2` edits). Anti-aliased Latin-1 bitmap font atlas, 6-language UI chrome (`en-US`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, `pt-PT`), dirty-rect cursor tracking, pill toggles, modal dropdown/numeric steppers, breadcrumbs, `* Unsaved` pill, confirmation modals, unified **Boot Configuration** (1-click Boot Order & Boot Now), Front Page summary, `Ctrl+F` search, `F9` defaults, and `F12` BMP screenshots. |
+| **Adwaita Setup GUI** | [`MdeModulePkg`](edk2-project/MdeModulePkg) (`DisplayEngineDxe`, `UiApp`, `BootManagerUiLib`, `BootMaintenanceManagerUiLib`) | Zero-patch `PACKAGES_PATH` drop-in replacement (no core `edk2` edits; adapts to active GOP resolution, tuned for 1080p). Anti-aliased Latin-1 bitmap font atlas, 6-language UI chrome (`en-US`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, `pt-PT`), dirty-rect cursor tracking, pill toggles, modal dropdown/numeric steppers, breadcrumbs, `* Unsaved` pill, confirmation modals, unified **Boot Configuration** (1-click Boot Order & Boot Now), Front Page summary, `Ctrl+F` search, `F9` defaults, and `F12` BMP screenshots. |
 | **Theme compiler & QEMU loop** | [`tools/ui/`](tools/ui) | `theme.yaml` → `build_theme.py` compiles colors, layout metrics, and TTF glyphs into `Theme.h` + `FontAtlas.h`. `./tools/ui/run-qemu.sh` builds `ArmVirtQemu` (AArch64) incrementally and boots into the 1920×1080 Setup GUI in ~4 seconds. |
 | **OPI6 Plus EC telemetry & fan control** | [`OPI6Plus`](edk2-project/Platform/CIX/Sky1/OPI6Plus), [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Native ACPI 4.0+ fine-grain fan control (`\_SB.FAN0`, 5-zone thermal curve across `TZB0`/`TZB1`/`TZM0`/`TZM1`/`TZGT` with 25% idle floor), `EcFanMode` (`Auto` / `Performance` / `Manual`), `ManualFanDuty` gated on Manual Mode and clamped to 10–100% (in `SetupManagerVfr.Vfr` / `PlatformEnvHookLib.c`), and live EC temperature/fan duty/RPM readout in the Setup header. |
 | **Live PMCF tuner** | [`SetupManagerDxe`](edk2-project/Platform/CIX/Sky1/Drivers/SetupManagerDxe) | Flattens Setup into **Hardware & Tuning**, exposes Platform/Voltage/Clock Gating menus, and adds live SPI NOR `csu_pm_config.bin` (`0x3FC000`) tuning for 100 MHz DVFS steps, Vmin margin, NoC idle gating, SPT TDP limits, and SoC thermal trip — with a fail-closed Yes/No confirmation modal, bounds clamping, bit-exact CRC readback verification, and factory restore *(OPI6 Plus flash layout only)*. |
