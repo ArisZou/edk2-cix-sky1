@@ -643,7 +643,7 @@ InitDefaultVariables (
   PmConfig.SptSlowPowerMw  = 35000;
   PmConfig.SptDieTempC     = 95;
   PmConfig.WdtTimeoutSec   = 0;
-  PmConfig.ManualFanDuty   = 0;
+  PmConfig.ManualFanDuty   = 35;
   EnsureVariable (PM_CONFIG_VAR_NAME, &mPmConfigVarGuid, sizeof (PmConfig), &PmConfig);
 
   ZeroMem (&NetworkStack, sizeof (NetworkStack));

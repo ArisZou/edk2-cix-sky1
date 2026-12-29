@@ -23,7 +23,7 @@
               flags   = DISPLAY_UINT_HEX | NUMERIC_SIZE_8 ,
               minimum = 0,
               maximum = 0xFFFFFFFFFFFF,
-              default = FixedPcdGetBool (PcdGmac0MacAddress),
+              default = FixedPcdGet64 (PcdGmac0MacAddress),
       endnumeric;
 
       oneof varid   = PlatformSetupVar.GmacEnable[1],
@@ -40,7 +40,7 @@
               flags   = DISPLAY_UINT_HEX | NUMERIC_SIZE_8 ,
               minimum = 0,
               maximum = 0xFFFFFFFFFFFF,
-              default = FixedPcdGetBool (PcdGmac1MacAddress),
+              default = FixedPcdGet64 (PcdGmac1MacAddress),
       endnumeric;
 
   endform;
