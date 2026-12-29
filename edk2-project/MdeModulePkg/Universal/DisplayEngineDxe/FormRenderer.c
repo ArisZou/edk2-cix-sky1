@@ -1603,13 +1603,14 @@ FormatStatementValue (
 
 STATIC
 UINTN
-RunChoiceModal (
+RunChoiceModalInternal (
   IN CONST CHAR16  *Title,
   IN CONST CHAR16  *Message,
   IN CONST CHAR16  **Buttons,
   IN UINTN         ButtonCount,
   IN UINTN         DefaultBtn,
-  IN UINTN         CancelBtn
+  IN UINTN         CancelBtn,
+  IN BOOLEAN       IgnoreInitialEsc
   )
 {
   INTN             ModalW;
@@ -1627,6 +1628,8 @@ RunChoiceModal (
   INTN             MouseX;
   INTN             MouseY;
   UINTN            Idx;
+  UINTN            Result;
+  EFI_EVENT        EscGuardTimer;
 
   if ((ButtonCount == 0) || (ButtonCount > 3)) {
     return CancelBtn;
@@ -1636,10 +1639,12 @@ RunChoiceModal (
     return CancelBtn;
   }
 
-  mChrome = GuiChromeRefresh ();
-  Sel       = (DefaultBtn < ButtonCount) ? DefaultBtn : 0;
-  ModalW    = (ButtonCount == 3) ? 720 : 620;
-  ModalH    = 248;
+  Result        = CancelBtn;
+  EscGuardTimer = NULL;
+  mChrome       = GuiChromeRefresh ();
+  Sel           = (DefaultBtn < ButtonCount) ? DefaultBtn : 0;
+  ModalW        = (ButtonCount == 3) ? 720 : 620;
+  ModalH        = 248;
   FitModalToCanvas (&ModalW, &ModalH, &ModalX, &ModalY);
   BtnW      = (ButtonCount == 3) ? 180 : 240;
   BtnH      = 44;
@@ -1671,10 +1676,21 @@ RunChoiceModal (
   CanvasFillRectAlpha (&mCanvas, 0, 0, (INTN)mCanvas.Width, (INTN)mCanvas.Height, GUI_RGB (0, 0, 0), 160);
   CanvasPresent (&mCanvas);
 
+  InputFlush ();
+  if (IgnoreInitialEsc) {
+    if (!EFI_ERROR (gBS->CreateEvent (EVT_TIMER, 0, NULL, NULL, &EscGuardTimer))) {
+      if (EFI_ERROR (gBS->SetTimer (EscGuardTimer, TimerRelative, 3000000))) {
+        gBS->CloseEvent (EscGuardTimer);
+        EscGuardTimer = NULL;
+      }
+    }
+  }
+
   {
     BOOLEAN  Redraw = TRUE;
+    BOOLEAN  Done   = FALSE;
 
-    while (TRUE) {
+    while (!Done) {
       if (Redraw) {
         INTN  MsgMaxH;
 
@@ -1748,23 +1764,67 @@ RunChoiceModal (
         if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
             (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)))
         {
-          return CancelBtn;
-        }
-        for (Idx = 0; Idx < ButtonCount; Idx++) {
-          INTN  BX = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
-          if ((Event.MouseX >= BX) && (Event.MouseX < (BX + BtnW)) &&
-              (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
-          {
-            return Idx;
+          Result = CancelBtn;
+          Done   = TRUE;
+        } else {
+          for (Idx = 0; Idx < ButtonCount; Idx++) {
+            INTN  BX = StartBtnX + (INTN)Idx * (BtnW + BtnGap);
+            if ((Event.MouseX >= BX) && (Event.MouseX < (BX + BtnW)) &&
+                (Event.MouseY >= BtnY) && (Event.MouseY < (BtnY + BtnH)))
+            {
+              Result = Idx;
+              Done   = TRUE;
+              break;
+            }
           }
         }
       } else if (Event.Type == GuiInputEnter) {
-        return Sel;
-      } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
-        return CancelBtn;
+        Result = Sel;
+        Done   = TRUE;
+      } else if (Event.Type == GuiInputEsc) {
+        if (EscGuardTimer != NULL) {
+          if (gBS->CheckEvent (EscGuardTimer) == EFI_NOT_READY) {
+            continue;
+          }
+          gBS->CloseEvent (EscGuardTimer);
+          EscGuardTimer = NULL;
+        }
+        Result = CancelBtn;
+        Done   = TRUE;
+      } else if ((Event.Type == GuiInputBack) || (Event.Type == GuiInputMouseRightClick)) {
+        Result = CancelBtn;
+        Done   = TRUE;
       }
     }
   }
+
+  if (EscGuardTimer != NULL) {
+    gBS->CloseEvent (EscGuardTimer);
+  }
+
+  return Result;
+}
+
+STATIC
+UINTN
+RunChoiceModal (
+  IN CONST CHAR16  *Title,
+  IN CONST CHAR16  *Message,
+  IN CONST CHAR16  **Buttons,
+  IN UINTN         ButtonCount,
+  IN UINTN         DefaultBtn,
+  IN UINTN         CancelBtn
+  )
+{
+  return RunChoiceModalInternal (
+           Title,
+           Message,
+           Buttons,
+           ButtonCount,
+           DefaultBtn,
+           CancelBtn,
+           FALSE
+           );
 }
 
 STATIC
@@ -5406,20 +5466,30 @@ GuiConfirmReset (
   )
 {
   CONST CHAR16  *Btns[2];
+  BOOLEAN       DidInitCanvas;
+  BOOLEAN       Confirmed;
 
+  DidInitCanvas = !mCanvasReady;
   if (EFI_ERROR (EnsureGuiReady ())) {
     return TRUE;
   }
 
+  InputFlush ();
   mChrome = GuiChromeRefresh ();
   Btns[0] = mChrome->ResetBtn;
   Btns[1] = mChrome->ResetCancelBtn;
-  return RunChoiceModal (
-           mChrome->ResetModalTitle,
-           mChrome->ResetModalMsg,
-           Btns,
-           2,
-           1,
-           1
-           ) == 0;
+  Confirmed = (RunChoiceModalInternal (
+                 mChrome->ResetModalTitle,
+                 mChrome->ResetModalMsg,
+                 Btns,
+                 2,
+                 0,
+                 1,
+                 TRUE
+                 ) == 0);
+  if (DidInitCanvas && !Confirmed) {
+    GuiExitDisplay ();
+  }
+
+  return Confirmed;
 }

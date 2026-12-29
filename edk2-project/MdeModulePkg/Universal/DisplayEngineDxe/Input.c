@@ -24,6 +24,7 @@ STATIC BOOLEAN                        mPrevRightBtn  = FALSE;
 STATIC BOOLEAN                        mPrevAbsTouch  = FALSE;
 STATIC BOOLEAN                        mPrevAbsAlt    = FALSE;
 STATIC UINTN                          mProbeCounter  = 0;
+STATIC BOOLEAN                        mUsbProbed     = FALSE;
 
 STATIC
 VOID
@@ -35,14 +36,17 @@ ProbePointers (
   EFI_HANDLE  *HandleBuffer;
   EFI_STATUS  Status;
 
-  HandleCount  = 0;
-  HandleBuffer = NULL;
-  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &HandleCount, &HandleBuffer);
-  if (!EFI_ERROR (Status) && (HandleBuffer != NULL)) {
-    for (UINTN Idx = 0; Idx < HandleCount; Idx++) {
-      gBS->ConnectController (HandleBuffer[Idx], NULL, NULL, TRUE);
+  if (!mUsbProbed) {
+    mUsbProbed   = TRUE;
+    HandleCount  = 0;
+    HandleBuffer = NULL;
+    Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &HandleCount, &HandleBuffer);
+    if (!EFI_ERROR (Status) && (HandleBuffer != NULL)) {
+      for (UINTN Idx = 0; Idx < HandleCount; Idx++) {
+        gBS->ConnectController (HandleBuffer[Idx], NULL, NULL, TRUE);
+      }
+      FreePool (HandleBuffer);
     }
-    FreePool (HandleBuffer);
   }
 
   if (mSimplePtr == NULL) {
@@ -110,6 +114,51 @@ InputInit (
   mSimplePtr = NULL;
   mAbsPtr    = NULL;
   ProbePointers ();
+}
+
+VOID
+InputFlush (
+  VOID
+  )
+{
+  EFI_INPUT_KEY               Key;
+  EFI_SIMPLE_POINTER_STATE    PtrState;
+  EFI_ABSOLUTE_POINTER_STATE  AbsState;
+  EFI_STATUS                  Status;
+  UINTN                       Count;
+
+  if (gST->ConIn != NULL) {
+    for (Count = 0; Count < 64; Count++) {
+      Status = gST->ConIn->ReadKeyStroke (gST->ConIn, &Key);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
+    }
+  }
+
+  if (mSimplePtr != NULL) {
+    mAccX = 0;
+    mAccY = 0;
+    for (Count = 0; Count < 64; Count++) {
+      Status = mSimplePtr->GetState (mSimplePtr, &PtrState);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
+      mPrevLeftBtn  = PtrState.LeftButton;
+      mPrevRightBtn = PtrState.RightButton;
+    }
+  }
+
+  if (mAbsPtr != NULL) {
+    for (Count = 0; Count < 64; Count++) {
+      Status = mAbsPtr->GetState (mAbsPtr, &AbsState);
+      if (EFI_ERROR (Status)) {
+        break;
+      }
+      mPrevAbsTouch = (AbsState.ActiveButtons & EFI_ABSP_TouchActive) != 0;
+      mPrevAbsAlt   = (AbsState.ActiveButtons & 0x02) != 0;
+    }
+  }
 }
 
 VOID

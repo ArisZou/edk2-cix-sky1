@@ -48,6 +48,11 @@ InputInit (
   );
 
 VOID
+InputFlush (
+  VOID
+  );
+
+VOID
 InputGetCursor (
   OUT INTN  *MouseX,
   OUT INTN  *MouseY
