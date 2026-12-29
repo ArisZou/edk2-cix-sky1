@@ -10,4 +10,4 @@ Drop-in replacement for `MdeModulePkg/Universal/DisplayEngineDxe` resolved first
 - `Localization.h/.c`: 6-language UI chrome (`en-US`, `fr-FR`, `de-DE`, `es-ES`, `it-IT`, `pt-PT`) driven by UEFI `PlatformLang`.
 - `Telemetry.h/.c`: Header bar hardware telemetry (`gRT->GetTime()` plus live CIX `EcPlatformProtocol` PVT temperature, fan duty %, and RPM).
 - `Input.h/.c`: Unified keyboard + `EFI_SIMPLE_POINTER_PROTOCOL` / absolute pointer mouse event loop.
-- `FormRenderer.h/.c`: HII form layout, mouse hover/click hit-testing, pill toggles, dropdown/numeric/ordered-list modals, breadcrumbs, `* Unsaved` pill, confirmation modals, Front Page summary, `Ctrl+F` search modal, `F9` defaults, and `F12` screenshot handling.
+- `FormRenderer.h/.c`: HII form layout, mouse hover/click hit-testing, pill toggles, dropdown/numeric/ordered-list modals, breadcrumbs, `* Unsaved` pill, confirmation modals, Front Page summary, global recursive `Ctrl+F` HII search modal with auto-navigation, `F9` defaults, and `F12` screenshot handling.

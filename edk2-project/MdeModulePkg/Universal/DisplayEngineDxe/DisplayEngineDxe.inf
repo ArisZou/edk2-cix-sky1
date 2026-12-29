@@ -48,6 +48,7 @@
 [Protocols]
   gEdkiiFormDisplayEngineProtocolGuid   ## PRODUCES
   gEdkiiFormBrowserEx2ProtocolGuid      ## CONSUMES
+  gEfiHiiDatabaseProtocolGuid           ## CONSUMES
   gEfiHiiPopupProtocolGuid              ## PRODUCES
   gEfiGraphicsOutputProtocolGuid        ## CONSUMES
   gEfiSimplePointerProtocolGuid         ## SOMETIMES_CONSUMES

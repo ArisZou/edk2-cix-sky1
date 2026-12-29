@@ -14,6 +14,7 @@
 #include <Library/PrintLib.h>
 #include <Protocol/DisplayProtocol.h>
 #include <Protocol/FormBrowserEx.h>
+#include <Protocol/HiiDatabase.h>
 #include <Protocol/HiiPopup.h>
 #include <Protocol/Smbios.h>
 #include <Protocol/BlockIo.h>
@@ -50,6 +51,56 @@ typedef struct {
 
 STATIC GUI_BREADCRUMB  mBreadcrumbs[MAX_BREADCRUMBS];
 STATIC UINTN           mBreadcrumbCount = 0;
+
+#define SEARCH_MAX_HOPS          8
+#define SEARCH_MAX_DEPTH         6
+#define SEARCH_MAX_ENTRIES       1024
+#define SEARCH_MAX_FORMS         256
+#define SEARCH_MAX_BFS_QUEUE     256
+#define SEARCH_NAV_STEP_BUDGET   12
+#define SEARCH_PATH_CHARS        160
+
+typedef struct {
+  EFI_GUID         TargetFormSetGuid;
+  UINT16           TargetFormId;
+  EFI_QUESTION_ID  QuestionId;
+} GUI_SEARCH_HOP;
+
+typedef struct {
+  BOOLEAN          IsCurrentForm;
+  UINTN            LocalItemIndex;
+  UINTN            ExitCount;
+  UINTN            HopCount;
+  GUI_SEARCH_HOP   Hops[SEARCH_MAX_HOPS];
+  EFI_GUID         DestFormSetGuid;
+  UINT16           DestFormId;
+  EFI_QUESTION_ID  DestQuestionId;
+} GUI_SEARCH_TARGET;
+
+typedef struct {
+  GUI_SEARCH_TARGET  Target;
+  CHAR16             *Prompt;
+  CHAR16             *Help;
+  CHAR16             *Path;
+} GUI_SEARCH_ENTRY;
+
+typedef struct {
+  BOOLEAN          Active;
+  UINTN            ExitCount;
+  UINTN            HopCount;
+  UINTN            NextHop;
+  GUI_SEARCH_HOP   Hops[SEARCH_MAX_HOPS];
+  EFI_GUID         DestFormSetGuid;
+  UINT16           DestFormId;
+  EFI_QUESTION_ID  DestQuestionId;
+  UINTN            StepBudget;
+  BOOLEAN          HasLastForm;
+  EFI_GUID         LastFormSetGuid;
+  EFI_HII_HANDLE   LastHiiHandle;
+  UINT16           LastFormId;
+} GUI_PENDING_NAV;
+
+STATIC GUI_PENDING_NAV  mPendingNav;
 
 STATIC CONST EFI_GUID  mFrontPageFormSetGuid = {
   0x9e0c30bc, 0x3f06, 0x4ba6, { 0x82, 0x88, 0x09, 0x17, 0x9b, 0x85, 0x5d, 0xbe }
@@ -1973,57 +2024,974 @@ RunOneOfModal (
 }
 
 STATIC
+VOID
+ClearPendingNav (
+  VOID
+  )
+{
+  ZeroMem (&mPendingNav, sizeof (mPendingNav));
+}
+
+STATIC
+BOOLEAN
+IsIfrQuestionSelectable (
+  IN UINT8  OpCode
+  )
+{
+  switch (OpCode) {
+    case EFI_IFR_REF_OP:
+    case EFI_IFR_ONE_OF_OP:
+    case EFI_IFR_CHECKBOX_OP:
+    case EFI_IFR_NUMERIC_OP:
+    case EFI_IFR_ORDERED_LIST_OP:
+    case EFI_IFR_STRING_OP:
+    case EFI_IFR_PASSWORD_OP:
+    case EFI_IFR_DATE_OP:
+    case EFI_IFR_TIME_OP:
+    case EFI_IFR_ACTION_OP:
+      return TRUE;
+    default:
+      return FALSE;
+  }
+}
+
+STATIC
+EFI_QUESTION_ID
+GetStatementQuestionId (
+  IN CONST FORM_DISPLAY_ENGINE_STATEMENT  *Stmt
+  )
+{
+  CONST EFI_IFR_OP_HEADER        *OpHdr;
+  CONST EFI_IFR_QUESTION_HEADER  *QHdr;
+
+  if ((Stmt == NULL) || (Stmt->OpCode == NULL)) {
+    return 0;
+  }
+
+  OpHdr = Stmt->OpCode;
+  if (!IsIfrQuestionSelectable (OpHdr->OpCode) ||
+      (OpHdr->Length < (sizeof (EFI_IFR_OP_HEADER) + sizeof (EFI_IFR_QUESTION_HEADER))))
+  {
+    return 0;
+  }
+
+  QHdr = (CONST EFI_IFR_QUESTION_HEADER *)((CONST UINT8 *)OpHdr + sizeof (EFI_IFR_OP_HEADER));
+  return QHdr->QuestionId;
+}
+
+STATIC
+BOOLEAN
+ParseRefOpCode (
+  IN  CONST EFI_IFR_OP_HEADER  *OpHdr,
+  IN  CONST EFI_GUID           *SrcFormSetGuid,
+  OUT EFI_GUID                 *TargetFormSetGuid,
+  OUT UINT16                   *TargetFormId,
+  OUT EFI_QUESTION_ID          *RefQuestionId
+  )
+{
+  EFI_GUID  ParsedGuid;
+
+  if ((OpHdr == NULL) || (OpHdr->OpCode != EFI_IFR_REF_OP) ||
+      (TargetFormSetGuid == NULL) || (TargetFormId == NULL) || (RefQuestionId == NULL))
+  {
+    return FALSE;
+  }
+
+  ZeroMem (&ParsedGuid, sizeof (ParsedGuid));
+  if (OpHdr->Length >= sizeof (EFI_IFR_REF4)) {
+    CONST EFI_IFR_REF4  *Ref4 = (CONST EFI_IFR_REF4 *)OpHdr;
+    *RefQuestionId = Ref4->Question.QuestionId;
+    *TargetFormId  = Ref4->FormId;
+    CopyMem (&ParsedGuid, &Ref4->FormSetId, sizeof (EFI_GUID));
+    if (IsZeroGuid (&ParsedGuid) && (SrcFormSetGuid != NULL)) {
+      CopyGuid (TargetFormSetGuid, SrcFormSetGuid);
+    } else {
+      CopyGuid (TargetFormSetGuid, &ParsedGuid);
+    }
+    return TRUE;
+  }
+
+  if (OpHdr->Length >= sizeof (EFI_IFR_REF3)) {
+    CONST EFI_IFR_REF3  *Ref3 = (CONST EFI_IFR_REF3 *)OpHdr;
+    *RefQuestionId = Ref3->Question.QuestionId;
+    *TargetFormId  = Ref3->FormId;
+    CopyMem (&ParsedGuid, &Ref3->FormSetId, sizeof (EFI_GUID));
+    if (IsZeroGuid (&ParsedGuid) && (SrcFormSetGuid != NULL)) {
+      CopyGuid (TargetFormSetGuid, SrcFormSetGuid);
+    } else {
+      CopyGuid (TargetFormSetGuid, &ParsedGuid);
+    }
+    return TRUE;
+  }
+
+  if (OpHdr->Length >= sizeof (EFI_IFR_REF2)) {
+    CONST EFI_IFR_REF2  *Ref2 = (CONST EFI_IFR_REF2 *)OpHdr;
+    *RefQuestionId = Ref2->Question.QuestionId;
+    *TargetFormId  = Ref2->FormId;
+    if (SrcFormSetGuid != NULL) {
+      CopyGuid (TargetFormSetGuid, SrcFormSetGuid);
+    } else {
+      ZeroMem (TargetFormSetGuid, sizeof (EFI_GUID));
+    }
+    return TRUE;
+  }
+
+  if (OpHdr->Length >= sizeof (EFI_IFR_REF)) {
+    CONST EFI_IFR_REF  *Ref = (CONST EFI_IFR_REF *)OpHdr;
+    *RefQuestionId = Ref->Question.QuestionId;
+    *TargetFormId  = Ref->FormId;
+    if (SrcFormSetGuid != NULL) {
+      CopyGuid (TargetFormSetGuid, SrcFormSetGuid);
+    } else {
+      ZeroMem (TargetFormSetGuid, sizeof (EFI_GUID));
+    }
+    return TRUE;
+  }
+
+  return FALSE;
+}
+
+STATIC
+FORM_DISPLAY_ENGINE_STATEMENT *
+FindHopStatement (
+  IN FORM_DISPLAY_ENGINE_FORM       *FormData,
+  IN FORM_DISPLAY_ENGINE_STATEMENT  **Items,
+  IN UINTN                          ItemCount,
+  IN CONST GUI_SEARCH_HOP           *Hop
+  )
+{
+  UINTN  Idx;
+
+  if ((FormData == NULL) || (Items == NULL) || (Hop == NULL)) {
+    return NULL;
+  }
+
+  //
+  // First pass: exact QuestionId match on a REF statement.
+  //
+  if (Hop->QuestionId != 0) {
+    for (Idx = 0; Idx < ItemCount; Idx++) {
+      FORM_DISPLAY_ENGINE_STATEMENT  *Stmt = Items[Idx];
+      if (!IsStatementSelectable (Stmt) ||
+          ((Stmt->Attribute & (HII_DISPLAY_GRAYOUT | HII_DISPLAY_READONLY | HII_DISPLAY_LOCK)) != 0))
+      {
+        continue;
+      }
+      if ((Stmt->OpCode != NULL) &&
+          (Stmt->OpCode->OpCode == EFI_IFR_REF_OP) &&
+          (GetStatementQuestionId (Stmt) == Hop->QuestionId))
+      {
+        return Stmt;
+      }
+    }
+  }
+
+  //
+  // Second pass: fallback match by REF target (FormSetGuid + FormId).
+  //
+  for (Idx = 0; Idx < ItemCount; Idx++) {
+    FORM_DISPLAY_ENGINE_STATEMENT  *Stmt = Items[Idx];
+    EFI_GUID                       StmtGuid;
+    UINT16                         StmtFormId;
+    EFI_QUESTION_ID                StmtQId;
+
+    if (!IsStatementSelectable (Stmt) ||
+        ((Stmt->Attribute & (HII_DISPLAY_GRAYOUT | HII_DISPLAY_READONLY | HII_DISPLAY_LOCK)) != 0))
+    {
+      continue;
+    }
+    if (ParseRefOpCode (Stmt->OpCode, &FormData->FormSetGuid, &StmtGuid, &StmtFormId, &StmtQId)) {
+      if (CompareGuid (&StmtGuid, &Hop->TargetFormSetGuid) && (StmtFormId == Hop->TargetFormId)) {
+        return Stmt;
+      }
+    }
+  }
+
+  return NULL;
+}
+
+typedef struct {
+  EFI_HII_HANDLE  HiiHandle;
+  EFI_GUID        FormSetGuid;
+  EFI_STRING_ID   FormSetTitleId;
+  UINT16          FormId;
+  EFI_STRING_ID   FormTitleId;
+  BOOLEAN         IsDefaultForm;
+  CONST UINT8     *FormBody;
+  UINTN           FormBodyLen;
+} GUI_HII_FORM_RECORD;
+
+typedef struct {
+  GUI_HII_FORM_RECORD  *Forms;
+  UINTN                FormCount;
+  VOID                 **ExportedBuffers;
+  UINTN                ExportedCount;
+  UINTN                ExportedCapacity;
+} GUI_HII_CATALOG;
+
+typedef struct {
+  EFI_HII_HANDLE  HiiHandle;
+  UINT16          FormId;
+} GUI_VISITED_FORM;
+
+typedef struct {
+  CONST GUI_HII_FORM_RECORD  *Form;
+  UINTN                      Depth;
+  UINTN                      ExitCount;
+  UINTN                      HopCount;
+  GUI_SEARCH_HOP             Hops[SEARCH_MAX_HOPS];
+  CHAR16                     Path[SEARCH_PATH_CHARS];
+} GUI_BFS_NODE;
+
+typedef struct {
+  GUI_SEARCH_ENTRY  *Entries;
+  UINTN             EntryCount;
+} GUI_SEARCH_INDEX;
+
+STATIC
+VOID
+IndexFormsPackage (
+  IN OUT GUI_HII_CATALOG  *Catalog,
+  IN     EFI_HII_HANDLE   HiiHandle,
+  IN     CONST UINT8      *Data,
+  IN     UINTN            Len
+  )
+{
+  UINTN                Off;
+  UINTN                ScopeDepth;
+  BOOLEAN              InFormSet;
+  UINTN                FormSetScope;
+  BOOLEAN              SeenFormInSet;
+  BOOLEAN              InForm;
+  UINTN                FormScope;
+  EFI_GUID             CurFormSetGuid;
+  EFI_STRING_ID        CurFormSetTitleId;
+  GUI_HII_FORM_RECORD  *CurFormRec;
+
+  if ((Catalog == NULL) || (Catalog->Forms == NULL) || (Data == NULL) || (Len == 0)) {
+    return;
+  }
+
+  Off               = 0;
+  ScopeDepth        = 0;
+  InFormSet         = FALSE;
+  FormSetScope      = 0;
+  SeenFormInSet     = FALSE;
+  InForm            = FALSE;
+  FormScope         = 0;
+  CurFormSetTitleId = 0;
+  CurFormRec        = NULL;
+  ZeroMem (&CurFormSetGuid, sizeof (CurFormSetGuid));
+
+  while ((Off + sizeof (EFI_IFR_OP_HEADER)) <= Len) {
+    CONST EFI_IFR_OP_HEADER  *OpHdr = (CONST EFI_IFR_OP_HEADER *)(Data + Off);
+
+    if ((OpHdr->Length < sizeof (EFI_IFR_OP_HEADER)) || ((Off + OpHdr->Length) > Len)) {
+      break;
+    }
+
+    if (OpHdr->OpCode == EFI_IFR_FORM_SET_OP) {
+      if (OpHdr->Length >= sizeof (EFI_IFR_FORM_SET)) {
+        CONST EFI_IFR_FORM_SET  *Fs = (CONST EFI_IFR_FORM_SET *)OpHdr;
+        CopyMem (&CurFormSetGuid, &Fs->Guid, sizeof (EFI_GUID));
+        CurFormSetTitleId = Fs->FormSetTitle;
+        InFormSet         = (OpHdr->Scope != 0);
+        FormSetScope      = ScopeDepth;
+        SeenFormInSet     = FALSE;
+        InForm            = FALSE;
+        CurFormRec        = NULL;
+      }
+    } else if (OpHdr->OpCode == EFI_IFR_FORM_OP) {
+      if (InFormSet && !InForm &&
+          (OpHdr->Length >= sizeof (EFI_IFR_FORM)) &&
+          (Catalog->FormCount < SEARCH_MAX_FORMS))
+      {
+        CONST EFI_IFR_FORM  *FormOp = (CONST EFI_IFR_FORM *)OpHdr;
+        CurFormRec = &Catalog->Forms[Catalog->FormCount++];
+        ZeroMem (CurFormRec, sizeof (*CurFormRec));
+        CurFormRec->HiiHandle      = HiiHandle;
+        CopyGuid (&CurFormRec->FormSetGuid, &CurFormSetGuid);
+        CurFormRec->FormSetTitleId = CurFormSetTitleId;
+        CurFormRec->FormId         = FormOp->FormId;
+        CurFormRec->FormTitleId    = FormOp->FormTitle;
+        CurFormRec->IsDefaultForm  = !SeenFormInSet;
+        CurFormRec->FormBody       = Data + Off + OpHdr->Length;
+        CurFormRec->FormBodyLen    = 0;
+        SeenFormInSet              = TRUE;
+        if (OpHdr->Scope != 0) {
+          InForm    = TRUE;
+          FormScope = ScopeDepth;
+        } else {
+          CurFormRec = NULL;
+        }
+      }
+    } else if (OpHdr->OpCode == EFI_IFR_FORM_MAP_OP) {
+      if (InFormSet && !InForm &&
+          (OpHdr->Length >= sizeof (EFI_IFR_FORM_MAP)) &&
+          (Catalog->FormCount < SEARCH_MAX_FORMS))
+      {
+        CONST EFI_IFR_FORM_MAP  *MapOp = (CONST EFI_IFR_FORM_MAP *)OpHdr;
+        CurFormRec = &Catalog->Forms[Catalog->FormCount++];
+        ZeroMem (CurFormRec, sizeof (*CurFormRec));
+        CurFormRec->HiiHandle      = HiiHandle;
+        CopyGuid (&CurFormRec->FormSetGuid, &CurFormSetGuid);
+        CurFormRec->FormSetTitleId = CurFormSetTitleId;
+        CurFormRec->FormId         = MapOp->FormId;
+        CurFormRec->FormTitleId    = 0;
+        CurFormRec->IsDefaultForm  = !SeenFormInSet;
+        CurFormRec->FormBody       = Data + Off + OpHdr->Length;
+        CurFormRec->FormBodyLen    = 0;
+        SeenFormInSet              = TRUE;
+        if (OpHdr->Scope != 0) {
+          InForm    = TRUE;
+          FormScope = ScopeDepth;
+        } else {
+          CurFormRec = NULL;
+        }
+      }
+    } else if (OpHdr->OpCode == EFI_IFR_END_OP) {
+      if (ScopeDepth > 0) {
+        ScopeDepth--;
+      }
+      if (InForm && (ScopeDepth == FormScope)) {
+        if (CurFormRec != NULL) {
+          CurFormRec->FormBodyLen = (UINTN)((Data + Off) - CurFormRec->FormBody);
+        }
+        InForm     = FALSE;
+        CurFormRec = NULL;
+      }
+      if (InFormSet && (ScopeDepth == FormSetScope)) {
+        InFormSet = FALSE;
+      }
+    }
+
+    if (OpHdr->Scope != 0) {
+      ScopeDepth++;
+    }
+
+    Off += OpHdr->Length;
+  }
+
+  if (InForm && (CurFormRec != NULL) && ((Data + Off) >= CurFormRec->FormBody)) {
+    CurFormRec->FormBodyLen = (UINTN)((Data + Off) - CurFormRec->FormBody);
+  }
+}
+
+STATIC
+VOID
+FreeHiiCatalog (
+  IN OUT GUI_HII_CATALOG  *Catalog
+  )
+{
+  UINTN  Idx;
+
+  if (Catalog == NULL) {
+    return;
+  }
+
+  if (Catalog->ExportedBuffers != NULL) {
+    for (Idx = 0; Idx < Catalog->ExportedCount; Idx++) {
+      if (Catalog->ExportedBuffers[Idx] != NULL) {
+        FreePool (Catalog->ExportedBuffers[Idx]);
+      }
+    }
+    FreePool (Catalog->ExportedBuffers);
+  }
+
+  if (Catalog->Forms != NULL) {
+    FreePool (Catalog->Forms);
+  }
+
+  ZeroMem (Catalog, sizeof (*Catalog));
+}
+
+STATIC
+VOID
+BuildHiiCatalog (
+  OUT GUI_HII_CATALOG  *Catalog
+  )
+{
+  EFI_HII_DATABASE_PROTOCOL  *HiiDb;
+  EFI_HII_HANDLE             *Handles;
+  UINTN                      HandleCount;
+  UINTN                      Idx;
+  EFI_STATUS                 Status;
+
+  if (Catalog == NULL) {
+    return;
+  }
+
+  ZeroMem (Catalog, sizeof (*Catalog));
+  HiiDb = NULL;
+  Status = gBS->LocateProtocol (&gEfiHiiDatabaseProtocolGuid, NULL, (VOID **)&HiiDb);
+  if (EFI_ERROR (Status) || (HiiDb == NULL)) {
+    return;
+  }
+
+  Handles = HiiGetHiiHandles (NULL);
+  if (Handles == NULL) {
+    return;
+  }
+
+  HandleCount = 0;
+  while (Handles[HandleCount] != NULL) {
+    HandleCount++;
+  }
+  if (HandleCount == 0) {
+    FreePool (Handles);
+    return;
+  }
+
+  Catalog->Forms           = AllocateZeroPool (SEARCH_MAX_FORMS * sizeof (GUI_HII_FORM_RECORD));
+  Catalog->ExportedBuffers = AllocateZeroPool (HandleCount * sizeof (VOID *));
+  if ((Catalog->Forms == NULL) || (Catalog->ExportedBuffers == NULL)) {
+    FreePool (Handles);
+    FreeHiiCatalog (Catalog);
+    return;
+  }
+  Catalog->ExportedCapacity = HandleCount;
+
+  for (Idx = 0; (Idx < HandleCount) && (Catalog->FormCount < SEARCH_MAX_FORMS); Idx++) {
+    UINTN                        BufSize;
+    EFI_HII_PACKAGE_LIST_HEADER  *PkgList;
+    UINT8                        *Base;
+    UINTN                        TotalLen;
+    UINTN                        Offset;
+    BOOLEAN                      HasForms;
+
+    BufSize = 0;
+    Status  = HiiDb->ExportPackageLists (HiiDb, Handles[Idx], &BufSize, NULL);
+    if ((Status != EFI_BUFFER_TOO_SMALL) || (BufSize < sizeof (EFI_HII_PACKAGE_LIST_HEADER))) {
+      continue;
+    }
+
+    PkgList = AllocatePool (BufSize);
+    if (PkgList == NULL) {
+      continue;
+    }
+
+    Status = HiiDb->ExportPackageLists (HiiDb, Handles[Idx], &BufSize, PkgList);
+    if (EFI_ERROR (Status)) {
+      FreePool (PkgList);
+      continue;
+    }
+
+    Base     = (UINT8 *)PkgList;
+    TotalLen = PkgList->PackageLength;
+    if (TotalLen > BufSize) {
+      TotalLen = BufSize;
+    }
+
+    HasForms = FALSE;
+    Offset   = sizeof (EFI_HII_PACKAGE_LIST_HEADER);
+    while ((Offset + sizeof (EFI_HII_PACKAGE_HEADER)) <= TotalLen) {
+      EFI_HII_PACKAGE_HEADER  *PkgHdr = (EFI_HII_PACKAGE_HEADER *)(Base + Offset);
+      UINT32                  PkgLen  = PkgHdr->Length;
+
+      if (PkgHdr->Type == EFI_HII_PACKAGE_END) {
+        break;
+      }
+      if ((PkgLen < sizeof (EFI_HII_PACKAGE_HEADER)) || ((Offset + PkgLen) > TotalLen)) {
+        break;
+      }
+      if (PkgHdr->Type == EFI_HII_PACKAGE_FORMS) {
+        HasForms = TRUE;
+        IndexFormsPackage (
+          Catalog,
+          Handles[Idx],
+          Base + Offset + sizeof (EFI_HII_PACKAGE_HEADER),
+          PkgLen - sizeof (EFI_HII_PACKAGE_HEADER)
+          );
+      }
+      Offset += PkgLen;
+    }
+
+    if (HasForms && (Catalog->ExportedCount < Catalog->ExportedCapacity)) {
+      Catalog->ExportedBuffers[Catalog->ExportedCount++] = PkgList;
+    } else {
+      FreePool (PkgList);
+    }
+  }
+
+  FreePool (Handles);
+}
+
+STATIC
+CONST GUI_HII_FORM_RECORD *
+FindCatalogForm (
+  IN CONST GUI_HII_CATALOG  *Catalog,
+  IN EFI_HII_HANDLE         HiiHandleHint,
+  IN CONST EFI_GUID         *FormSetGuid,
+  IN UINT16                 FormId
+  )
+{
+  UINTN                      Idx;
+  CONST GUI_HII_FORM_RECORD  *Fallback;
+  BOOLEAN                    HaveGuid;
+
+  if ((Catalog == NULL) || (Catalog->Forms == NULL)) {
+    return NULL;
+  }
+
+  Fallback = NULL;
+  HaveGuid = (FormSetGuid != NULL) && !IsZeroGuid (FormSetGuid);
+
+  for (Idx = 0; Idx < Catalog->FormCount; Idx++) {
+    CONST GUI_HII_FORM_RECORD  *Rec = &Catalog->Forms[Idx];
+
+    if (HaveGuid) {
+      if (!CompareGuid (&Rec->FormSetGuid, FormSetGuid)) {
+        continue;
+      }
+    } else if (HiiHandleHint != NULL) {
+      if (Rec->HiiHandle != HiiHandleHint) {
+        continue;
+      }
+    } else {
+      continue;
+    }
+
+    if (FormId != 0) {
+      if (Rec->FormId == FormId) {
+        return Rec;
+      }
+    } else {
+      if (Rec->IsDefaultForm) {
+        return Rec;
+      }
+      if (Fallback == NULL) {
+        Fallback = Rec;
+      }
+    }
+  }
+
+  return Fallback;
+}
+
+STATIC
+BOOLEAN
+IsFormVisited (
+  IN CONST GUI_VISITED_FORM  *Visited,
+  IN UINTN                   VisitedCount,
+  IN EFI_HII_HANDLE          HiiHandle,
+  IN UINT16                  FormId
+  )
+{
+  UINTN  Idx;
+
+  for (Idx = 0; Idx < VisitedCount; Idx++) {
+    if ((Visited[Idx].HiiHandle == HiiHandle) && (Visited[Idx].FormId == FormId)) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+STATIC
+VOID
+MarkFormVisited (
+  IN OUT GUI_VISITED_FORM  *Visited,
+  IN OUT UINTN             *VisitedCount,
+  IN     UINTN             MaxVisited,
+  IN     EFI_HII_HANDLE    HiiHandle,
+  IN     UINT16            FormId
+  )
+{
+  if ((*VisitedCount >= MaxVisited) || IsFormVisited (Visited, *VisitedCount, HiiHandle, FormId)) {
+    return;
+  }
+
+  Visited[*VisitedCount].HiiHandle = HiiHandle;
+  Visited[*VisitedCount].FormId    = FormId;
+  (*VisitedCount)++;
+}
+
+STATIC
+CHAR16 *
+DupWideString (
+  IN CONST CHAR16  *Src
+  )
+{
+  if (Src == NULL) {
+    return NULL;
+  }
+  return AllocateCopyPool (StrSize (Src), Src);
+}
+
+STATIC
+VOID
+FreeSearchIndex (
+  IN OUT GUI_SEARCH_INDEX  *Index
+  )
+{
+  UINTN  Idx;
+
+  if (Index == NULL) {
+    return;
+  }
+
+  if (Index->Entries != NULL) {
+    for (Idx = 0; Idx < Index->EntryCount; Idx++) {
+      if (Index->Entries[Idx].Prompt != NULL) {
+        FreePool (Index->Entries[Idx].Prompt);
+      }
+      if (Index->Entries[Idx].Help != NULL) {
+        FreePool (Index->Entries[Idx].Help);
+      }
+      if (Index->Entries[Idx].Path != NULL) {
+        FreePool (Index->Entries[Idx].Path);
+      }
+    }
+    FreePool (Index->Entries);
+  }
+
+  ZeroMem (Index, sizeof (*Index));
+}
+
+STATIC
+VOID
+BuildSearchIndex (
+  IN  FORM_DISPLAY_ENGINE_FORM       *FormData,
+  IN  FORM_DISPLAY_ENGINE_STATEMENT  **Items,
+  IN  UINTN                          ItemCount,
+  OUT GUI_SEARCH_INDEX               *Index
+  )
+{
+  GUI_HII_CATALOG   Catalog;
+  GUI_BFS_NODE      *Queue;
+  GUI_VISITED_FORM  *Visited;
+  UINTN             QueueHead;
+  UINTN             QueueTail;
+  UINTN             VisitedCount;
+  UINTN             Idx;
+
+  if (Index == NULL) {
+    return;
+  }
+
+  ZeroMem (Index, sizeof (*Index));
+  if ((FormData == NULL) || (Items == NULL)) {
+    return;
+  }
+
+  Index->Entries = AllocateZeroPool (SEARCH_MAX_ENTRIES * sizeof (GUI_SEARCH_ENTRY));
+  if (Index->Entries == NULL) {
+    return;
+  }
+
+  ZeroMem (&Catalog, sizeof (Catalog));
+  BuildHiiCatalog (&Catalog);
+
+  Queue   = AllocateZeroPool (SEARCH_MAX_BFS_QUEUE * sizeof (GUI_BFS_NODE));
+  Visited = AllocateZeroPool (SEARCH_MAX_FORMS * sizeof (GUI_VISITED_FORM));
+  QueueHead    = 0;
+  QueueTail    = 0;
+  VisitedCount = 0;
+
+  if (Visited != NULL) {
+    MarkFormVisited (Visited, &VisitedCount, SEARCH_MAX_FORMS, FormData->HiiHandle, FormData->FormId);
+  }
+
+  //
+  // 1. Index selectable statements on the current form first (ranked first)
+  //    and seed BFS from live REF statements on the current form.
+  //
+  for (Idx = 0; (Idx < ItemCount) && (Index->EntryCount < SEARCH_MAX_ENTRIES); Idx++) {
+    FORM_DISPLAY_ENGINE_STATEMENT  *Stmt = Items[Idx];
+    EFI_STRING_ID                  PromptId;
+    EFI_STRING_ID                  HelpId;
+    EFI_STRING_ID                  TextTwoId;
+    EFI_STRING                     PromptStr;
+    EFI_STRING                     HelpStr;
+    GUI_SEARCH_ENTRY               *Entry;
+
+    if (!IsStatementSelectable (Stmt)) {
+      continue;
+    }
+
+    GetStatementHeader (Stmt, &PromptId, &HelpId, &TextTwoId);
+    PromptStr = (PromptId != 0) ? HiiGetString (FormData->HiiHandle, PromptId, NULL) : NULL;
+    if (IsBlankString (PromptStr) || IsLegacyBackEntry (PromptStr)) {
+      if (PromptStr != NULL) {
+        FreePool (PromptStr);
+      }
+      continue;
+    }
+
+    HelpStr = (HelpId != 0) ? HiiGetString (FormData->HiiHandle, HelpId, NULL) : NULL;
+    if ((HelpStr != NULL) && IsBlankString (HelpStr)) {
+      FreePool (HelpStr);
+      HelpStr = NULL;
+    }
+
+    Entry                        = &Index->Entries[Index->EntryCount++];
+    Entry->Target.IsCurrentForm  = TRUE;
+    Entry->Target.LocalItemIndex = Idx;
+    Entry->Prompt                = PromptStr;
+    Entry->Help                  = HelpStr;
+    Entry->Path                  = NULL;
+
+    //
+    // Seed BFS from live enabled REF links on the current form.
+    //
+    if ((Catalog.FormCount > 0) && (Queue != NULL) && (Visited != NULL) &&
+        (QueueTail < SEARCH_MAX_BFS_QUEUE) &&
+        (Stmt->OpCode != NULL) && (Stmt->OpCode->OpCode == EFI_IFR_REF_OP) &&
+        ((Stmt->Attribute & (HII_DISPLAY_GRAYOUT | HII_DISPLAY_READONLY | HII_DISPLAY_LOCK)) == 0))
+    {
+      EFI_GUID                   TargetGuid;
+      UINT16                     TargetFormId;
+      EFI_QUESTION_ID            RefQId;
+      CONST GUI_HII_FORM_RECORD  *TargetForm;
+
+      if (ParseRefOpCode (Stmt->OpCode, &FormData->FormSetGuid, &TargetGuid, &TargetFormId, &RefQId)) {
+        TargetForm = FindCatalogForm (&Catalog, FormData->HiiHandle, &TargetGuid, TargetFormId);
+        if ((TargetForm != NULL) && !IsFormVisited (Visited, VisitedCount, TargetForm->HiiHandle, TargetForm->FormId)) {
+          GUI_BFS_NODE  *Node = &Queue[QueueTail++];
+          MarkFormVisited (Visited, &VisitedCount, SEARCH_MAX_FORMS, TargetForm->HiiHandle, TargetForm->FormId);
+          ZeroMem (Node, sizeof (*Node));
+          Node->Form                  = TargetForm;
+          Node->Depth                 = 1;
+          Node->ExitCount             = 0;
+          Node->HopCount              = 1;
+          CopyGuid (&Node->Hops[0].TargetFormSetGuid, &TargetGuid);
+          Node->Hops[0].TargetFormId  = TargetFormId;
+          Node->Hops[0].QuestionId    = RefQId;
+          UnicodeSPrint (Node->Path, sizeof (Node->Path), L"%s", Entry->Prompt);
+        }
+      }
+    }
+  }
+
+  //
+  // 2. When inside a sub-menu, also seed BFS from the Front Page root
+  //    (unwinding via ExitCount = mBreadcrumbCount - 1 first).
+  //
+  if ((Catalog.FormCount > 0) && (Queue != NULL) && (Visited != NULL) &&
+      (mBreadcrumbCount > 1) && (QueueTail < SEARCH_MAX_BFS_QUEUE))
+  {
+    CONST GUI_HII_FORM_RECORD  *RootForm = FindCatalogForm (
+                                             &Catalog,
+                                             mBreadcrumbs[0].HiiHandle,
+                                             &mBreadcrumbs[0].FormSetGuid,
+                                             mBreadcrumbs[0].FormId
+                                             );
+    if ((RootForm != NULL) && !IsFormVisited (Visited, VisitedCount, RootForm->HiiHandle, RootForm->FormId)) {
+      GUI_BFS_NODE  *Node = &Queue[QueueTail++];
+      MarkFormVisited (Visited, &VisitedCount, SEARCH_MAX_FORMS, RootForm->HiiHandle, RootForm->FormId);
+      ZeroMem (Node, sizeof (*Node));
+      Node->Form      = RootForm;
+      Node->Depth     = 0;
+      Node->ExitCount = mBreadcrumbCount - 1;
+      Node->HopCount  = 0;
+      Node->Path[0]   = L'\0';
+    }
+  }
+
+  //
+  // 3. Bounded BFS across reachable HII forms.
+  //
+  if ((Catalog.FormCount > 0) && (Queue != NULL) && (Visited != NULL)) {
+    while ((QueueHead < QueueTail) && (Index->EntryCount < SEARCH_MAX_ENTRIES)) {
+      GUI_BFS_NODE               *Node = &Queue[QueueHead++];
+      CONST GUI_HII_FORM_RECORD  *Form = Node->Form;
+      CONST UINT8                *Body;
+      UINTN                      BodyLen;
+      UINTN                      Off;
+      CHAR16                     DefaultPath[128];
+
+      if ((Form == NULL) || (Form->FormBody == NULL) || (Form->FormBodyLen == 0)) {
+        continue;
+      }
+
+      DefaultPath[0] = L'\0';
+      if (Node->Path[0] == L'\0') {
+        EFI_STRING  TitleStr = NULL;
+        if (Form->FormTitleId != 0) {
+          TitleStr = HiiGetString (Form->HiiHandle, Form->FormTitleId, NULL);
+        }
+        if (IsBlankString (TitleStr) && (Form->FormSetTitleId != 0)) {
+          if (TitleStr != NULL) {
+            FreePool (TitleStr);
+          }
+          TitleStr = HiiGetString (Form->HiiHandle, Form->FormSetTitleId, NULL);
+        }
+        if (!IsBlankString (TitleStr)) {
+          UnicodeSPrint (DefaultPath, sizeof (DefaultPath), L"%s", TitleStr);
+        } else if (mBreadcrumbCount > 0) {
+          UnicodeSPrint (DefaultPath, sizeof (DefaultPath), L"%s", mBreadcrumbs[0].Title);
+        }
+        if (TitleStr != NULL) {
+          FreePool (TitleStr);
+        }
+      }
+
+      Body    = Form->FormBody;
+      BodyLen = Form->FormBodyLen;
+      Off     = 0;
+
+      while (((Off + sizeof (EFI_IFR_OP_HEADER)) <= BodyLen) && (Index->EntryCount < SEARCH_MAX_ENTRIES)) {
+        CONST EFI_IFR_OP_HEADER        *OpHdr = (CONST EFI_IFR_OP_HEADER *)(Body + Off);
+        CONST EFI_IFR_QUESTION_HEADER  *QHdr;
+        EFI_STRING                     PromptStr;
+        EFI_STRING                     HelpStr;
+        GUI_SEARCH_ENTRY               *Entry;
+
+        if ((OpHdr->Length < sizeof (EFI_IFR_OP_HEADER)) || ((Off + OpHdr->Length) > BodyLen)) {
+          break;
+        }
+
+        if (!IsIfrQuestionSelectable (OpHdr->OpCode) ||
+            (OpHdr->Length < (sizeof (EFI_IFR_OP_HEADER) + sizeof (EFI_IFR_QUESTION_HEADER))))
+        {
+          Off += OpHdr->Length;
+          continue;
+        }
+
+        QHdr      = (CONST EFI_IFR_QUESTION_HEADER *)((CONST UINT8 *)OpHdr + sizeof (EFI_IFR_OP_HEADER));
+        PromptStr = (QHdr->Header.Prompt != 0) ? HiiGetString (Form->HiiHandle, QHdr->Header.Prompt, NULL) : NULL;
+        if (IsBlankString (PromptStr) || IsLegacyBackEntry (PromptStr)) {
+          if (PromptStr != NULL) {
+            FreePool (PromptStr);
+          }
+          Off += OpHdr->Length;
+          continue;
+        }
+
+        HelpStr = (QHdr->Header.Help != 0) ? HiiGetString (Form->HiiHandle, QHdr->Header.Help, NULL) : NULL;
+        if ((HelpStr != NULL) && IsBlankString (HelpStr)) {
+          FreePool (HelpStr);
+          HelpStr = NULL;
+        }
+
+        Entry                       = &Index->Entries[Index->EntryCount++];
+        Entry->Target.IsCurrentForm = FALSE;
+        Entry->Target.ExitCount     = Node->ExitCount;
+        Entry->Target.HopCount      = Node->HopCount;
+        if (Node->HopCount > 0) {
+          CopyMem (Entry->Target.Hops, Node->Hops, Node->HopCount * sizeof (GUI_SEARCH_HOP));
+        }
+        CopyGuid (&Entry->Target.DestFormSetGuid, &Form->FormSetGuid);
+        Entry->Target.DestFormId     = Form->FormId;
+        Entry->Target.DestQuestionId = QHdr->QuestionId;
+        Entry->Prompt                = PromptStr;
+        Entry->Help                  = HelpStr;
+        Entry->Path                  = DupWideString ((Node->Path[0] != L'\0') ? Node->Path : DefaultPath);
+
+        if ((OpHdr->OpCode == EFI_IFR_REF_OP) &&
+            (Node->Depth < SEARCH_MAX_DEPTH) &&
+            (Node->HopCount < SEARCH_MAX_HOPS) &&
+            (QueueTail < SEARCH_MAX_BFS_QUEUE))
+        {
+          EFI_GUID                   TargetGuid;
+          UINT16                     TargetFormId;
+          EFI_QUESTION_ID            RefQId;
+          CONST GUI_HII_FORM_RECORD  *ChildForm;
+
+          if (ParseRefOpCode (OpHdr, &Form->FormSetGuid, &TargetGuid, &TargetFormId, &RefQId)) {
+            ChildForm = FindCatalogForm (&Catalog, Form->HiiHandle, &TargetGuid, TargetFormId);
+            if ((ChildForm != NULL) && !IsFormVisited (Visited, VisitedCount, ChildForm->HiiHandle, ChildForm->FormId)) {
+              GUI_BFS_NODE  *Child = &Queue[QueueTail++];
+              MarkFormVisited (Visited, &VisitedCount, SEARCH_MAX_FORMS, ChildForm->HiiHandle, ChildForm->FormId);
+              ZeroMem (Child, sizeof (*Child));
+              Child->Form      = ChildForm;
+              Child->Depth     = Node->Depth + 1;
+              Child->ExitCount = Node->ExitCount;
+              Child->HopCount  = Node->HopCount + 1;
+              if (Node->HopCount > 0) {
+                CopyMem (Child->Hops, Node->Hops, Node->HopCount * sizeof (GUI_SEARCH_HOP));
+              }
+              CopyGuid (&Child->Hops[Node->HopCount].TargetFormSetGuid, &TargetGuid);
+              Child->Hops[Node->HopCount].TargetFormId = TargetFormId;
+              Child->Hops[Node->HopCount].QuestionId   = RefQId;
+              if (Node->Path[0] != L'\0') {
+                UnicodeSPrint (Child->Path, sizeof (Child->Path), L"%s > %s", Node->Path, Entry->Prompt);
+              } else {
+                UnicodeSPrint (Child->Path, sizeof (Child->Path), L"%s", Entry->Prompt);
+              }
+            }
+          }
+        }
+
+        Off += OpHdr->Length;
+      }
+    }
+  }
+
+  if (Visited != NULL) {
+    FreePool (Visited);
+  }
+  if (Queue != NULL) {
+    FreePool (Queue);
+  }
+  FreeHiiCatalog (&Catalog);
+}
+
+STATIC
 BOOLEAN
 RunSearchModal (
   IN  FORM_DISPLAY_ENGINE_FORM       *FormData,
   IN  FORM_DISPLAY_ENGINE_STATEMENT  **Items,
   IN  UINTN                          ItemCount,
-  OUT UINTN                          *ChosenIndex
+  OUT GUI_SEARCH_TARGET              *ChosenTarget
   )
 {
-  UINTN            Matches[MAX_VISIBLE_STATEMENTS];
-  UINTN            MatchCount;
-  UINTN            Sel;
-  UINTN            Scroll;
-  UINTN            MaxRows;
-  CHAR16           Query[64];
-  UINTN            QueryLen;
-  BOOLEAN          MatchesDirty;
-  INTN             ModalW;
-  INTN             ModalH;
-  INTN             ModalX;
-  INTN             ModalY;
-  INTN             InputX;
-  INTN             InputY;
-  INTN             InputW;
-  INTN             InputH;
-  INTN             ListY;
-  INTN             ListH;
-  INTN             FooterY;
-  INTN             RowH;
-  GUI_INPUT_EVENT  Event;
-  INTN             MouseX;
-  INTN             MouseY;
+  GUI_SEARCH_INDEX  Index;
+  UINTN             *Matches;
+  UINTN             MatchCount;
+  UINTN             Sel;
+  UINTN             Scroll;
+  UINTN             MaxRows;
+  CHAR16            Query[64];
+  UINTN             QueryLen;
+  BOOLEAN           MatchesDirty;
+  BOOLEAN           Result;
+  INTN              ModalW;
+  INTN              ModalH;
+  INTN              ModalX;
+  INTN              ModalY;
+  INTN              InputX;
+  INTN              InputY;
+  INTN              InputW;
+  INTN              InputH;
+  INTN              ListY;
+  INTN              ListH;
+  INTN              FooterY;
+  INTN              RowH;
+  GUI_INPUT_EVENT   Event;
+  INTN              MouseX;
+  INTN              MouseY;
 
-  if ((FormData == NULL) || (Items == NULL) || (ChosenIndex == NULL)) {
+  if ((FormData == NULL) || (Items == NULL) || (ChosenTarget == NULL)) {
     return FALSE;
   }
 
-  mChrome     = GuiChromeRefresh ();
-  Query[0]    = L'\0';
-  QueryLen    = 0;
-  MatchCount  = 0;
-  Sel         = 0;
-  Scroll      = 0;
+  ZeroMem (ChosenTarget, sizeof (*ChosenTarget));
+  ZeroMem (&Index, sizeof (Index));
+  BuildSearchIndex (FormData, Items, ItemCount, &Index);
+
+  Matches = AllocateZeroPool (SEARCH_MAX_ENTRIES * sizeof (UINTN));
+  if (Matches == NULL) {
+    FreeSearchIndex (&Index);
+    return FALSE;
+  }
+
+  mChrome      = GuiChromeRefresh ();
+  Query[0]     = L'\0';
+  QueryLen     = 0;
+  MatchCount   = 0;
+  Sel          = 0;
+  Scroll       = 0;
   MatchesDirty = TRUE;
-  *ChosenIndex = 0;
+  Result       = FALSE;
 
   RowH   = 46;
-  ModalW = 760;
+  ModalW = 920;
   {
-    INTN  FixedH = 132 + 62;
+    INTN  FixedH     = 132 + 62;
     INTN  TargetRows = 9;
-    INTN  AvailRows = ((INTN)mCanvas.Height - (MODAL_MARGIN * 2) - FixedH) / RowH;
+    INTN  AvailRows  = ((INTN)mCanvas.Height - (MODAL_MARGIN * 2) - FixedH) / RowH;
     if (AvailRows < 1) {
       AvailRows = 1;
     }
@@ -2062,40 +3030,45 @@ RunSearchModal (
         CanvasClearCursor (&mCanvas);
 
         if (MatchesDirty) {
+          UINTN  Tier;
+
           MatchCount = 0;
-          for (Idx = 0; (Idx < ItemCount) && (MatchCount < MAX_VISIBLE_STATEMENTS); Idx++) {
-            EFI_STRING_ID  PromptId;
-            EFI_STRING_ID  HelpId;
-            EFI_STRING_ID  TextTwoId;
-            EFI_STRING     PromptStr;
-            EFI_STRING     HelpStr;
-            BOOLEAN        Match;
-
-            if (!IsStatementSelectable (Items[Idx])) {
-              continue;
-            }
-            if (QueryLen == 0) {
+          if (QueryLen == 0) {
+            for (Idx = 0; (Idx < Index.EntryCount) && (MatchCount < SEARCH_MAX_ENTRIES); Idx++) {
               Matches[MatchCount++] = Idx;
-              continue;
             }
+          } else {
+            //
+            // Rank matches in 3 tiers:
+            //   Tier 0: current-form entries (prompt or help match)
+            //   Tier 1: global entries with prompt match
+            //   Tier 2: global entries with breadcrumb path or help match
+            //
+            for (Tier = 0; (Tier < 3) && (MatchCount < SEARCH_MAX_ENTRIES); Tier++) {
+              for (Idx = 0; (Idx < Index.EntryCount) && (MatchCount < SEARCH_MAX_ENTRIES); Idx++) {
+                CONST GUI_SEARCH_ENTRY  *Entry = &Index.Entries[Idx];
+                BOOLEAN                 PromptHit = (Entry->Prompt != NULL) && WideContainsNoCase (Entry->Prompt, Query);
+                BOOLEAN                 PathHit   = (Entry->Path != NULL) && WideContainsNoCase (Entry->Path, Query);
+                BOOLEAN                 HelpHit   = (Entry->Help != NULL) && WideContainsNoCase (Entry->Help, Query);
 
-            GetStatementHeader (Items[Idx], &PromptId, &HelpId, &TextTwoId);
-            PromptStr = (PromptId != 0) ? HiiGetString (FormData->HiiHandle, PromptId, NULL) : NULL;
-            HelpStr   = (HelpId != 0) ? HiiGetString (FormData->HiiHandle, HelpId, NULL) : NULL;
-            Match     = ((PromptStr != NULL) && WideContainsNoCase (PromptStr, Query)) ||
-                        ((HelpStr != NULL) && WideContainsNoCase (HelpStr, Query));
-            if (PromptStr != NULL) {
-              FreePool (PromptStr);
-            }
-            if (HelpStr != NULL) {
-              FreePool (HelpStr);
-            }
-            if (Match) {
-              Matches[MatchCount++] = Idx;
+                if (Tier == 0) {
+                  if (Entry->Target.IsCurrentForm && (PromptHit || HelpHit)) {
+                    Matches[MatchCount++] = Idx;
+                  }
+                } else if (Tier == 1) {
+                  if (!Entry->Target.IsCurrentForm && PromptHit) {
+                    Matches[MatchCount++] = Idx;
+                  }
+                } else {
+                  if (!Entry->Target.IsCurrentForm && !PromptHit && (PathHit || HelpHit)) {
+                    Matches[MatchCount++] = Idx;
+                  }
+                }
+              }
             }
           }
-          Sel = 0;
-          Scroll = 0;
+          Sel          = 0;
+          Scroll       = 0;
           MatchesDirty = FALSE;
         }
 
@@ -2177,32 +3150,53 @@ RunSearchModal (
             COLOR_TEXT_DIM
             );
         } else {
+          CONST CHAR16  *PathSep = L" \x00B7 ";
+          INTN          SepW     = FontMeasureString (PathSep, 1);
+          INTN          RowTextX = ModalX + 30;
+          INTN          AvailW   = ModalW - 60;
+
           for (Idx = 0; (Idx < MaxRows) && ((Scroll + Idx) < MatchCount); Idx++) {
-            UINTN          CurMatch = Matches[Scroll + Idx];
-            INTN           RowY     = ListY + (INTN)Idx * RowH;
-            EFI_STRING_ID  PromptId;
-            EFI_STRING_ID  HelpId;
-            EFI_STRING_ID  TextTwoId;
-            EFI_STRING     PromptStr;
+            CONST GUI_SEARCH_ENTRY         *Entry = &Index.Entries[Matches[Scroll + Idx]];
+            INTN                           RowY   = ListY + (INTN)Idx * RowH;
+            INTN                           TextY  = RowY + ((RowH - 4 - FontLineHeight ()) / 2);
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL  PromptCol;
+            CONST CHAR16                   *PromptTxt;
 
             if ((Scroll + Idx) == Sel) {
               CanvasFillRect (&mCanvas, ModalX + 12, RowY, ModalW - 28, RowH - 4, COLOR_BG_ROW_HOVER);
               CanvasFillRect (&mCanvas, ModalX + 12, RowY, LAYOUT_ACCENT_BAR_W, RowH - 4, COLOR_ACCENT);
             }
 
-            GetStatementHeader (Items[CurMatch], &PromptId, &HelpId, &TextTwoId);
-            PromptStr = (PromptId != 0) ? HiiGetString (FormData->HiiHandle, PromptId, NULL) : NULL;
-            DrawStringEllipsis (
-              &mCanvas,
-              ModalX + 30,
-              RowY + ((RowH - 4 - FontLineHeight ()) / 2),
-              (PromptStr != NULL) ? PromptStr : mChrome->EntryFallback,
-              ModalW - 60,
-              1,
-              ((Scroll + Idx) == Sel) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_SECONDARY
-              );
-            if (PromptStr != NULL) {
-              FreePool (PromptStr);
+            PromptCol = ((Scroll + Idx) == Sel) ? COLOR_TEXT_PRIMARY : COLOR_TEXT_SECONDARY;
+            PromptTxt = (Entry->Prompt != NULL) ? Entry->Prompt : mChrome->EntryFallback;
+
+            if (Entry->Target.IsCurrentForm || (Entry->Path == NULL) || (Entry->Path[0] == L'\0')) {
+              DrawStringEllipsis (&mCanvas, RowTextX, TextY, PromptTxt, AvailW, 1, PromptCol);
+            } else {
+              INTN  PromptW = FontMeasureString (PromptTxt, 1);
+              INTN  PathW   = FontMeasureString (Entry->Path, 1);
+
+              if ((PromptW + SepW + PathW) <= AvailW) {
+                FontDrawString (&mCanvas, RowTextX, TextY, PromptTxt, 1, PromptCol);
+                FontDrawString (&mCanvas, RowTextX + PromptW, TextY, PathSep, 1, COLOR_TEXT_DIM);
+                FontDrawString (&mCanvas, RowTextX + PromptW + SepW, TextY, Entry->Path, 1, COLOR_TEXT_DIM);
+              } else {
+                INTN  MaxPromptW = (AvailW * 55) / 100;
+                INTN  UsedPromptW;
+                INTN  RemW;
+
+                if (MaxPromptW < 80) {
+                  MaxPromptW = AvailW;
+                }
+                UsedPromptW = (PromptW < MaxPromptW) ? PromptW : MaxPromptW;
+                DrawStringEllipsis (&mCanvas, RowTextX, TextY, PromptTxt, UsedPromptW, 1, PromptCol);
+
+                RemW = AvailW - UsedPromptW - SepW;
+                if (RemW > 36) {
+                  FontDrawString (&mCanvas, RowTextX + UsedPromptW, TextY, PathSep, 1, COLOR_TEXT_DIM);
+                  DrawStringEllipsis (&mCanvas, RowTextX + UsedPromptW + SepW, TextY, Entry->Path, RemW, 1, COLOR_TEXT_DIM);
+                }
+              }
             }
           }
 
@@ -2261,7 +3255,7 @@ RunSearchModal (
           MatchesDirty     = TRUE;
           Redraw           = TRUE;
         } else {
-          return FALSE;
+          break;
         }
       } else if (((Event.Type == GuiInputUp) || (Event.Type == GuiInputWheelUp)) && (MatchCount > 0) && (Sel > 0)) {
         Sel--;
@@ -2320,7 +3314,7 @@ RunSearchModal (
         if ((Event.MouseX < ModalX) || (Event.MouseX >= (ModalX + ModalW)) ||
             (Event.MouseY < ModalY) || (Event.MouseY >= (ModalY + ModalH)))
         {
-          return FALSE;
+          break;
         }
         if ((MatchCount > 0) &&
             (Event.MouseX >= ModalX) && (Event.MouseX < (ModalX + ModalW)) &&
@@ -2328,20 +3322,26 @@ RunSearchModal (
         {
           UINTN  Clicked = (UINTN)((Event.MouseY - ListY) / RowH);
           if ((Scroll + Clicked) < MatchCount) {
-            *ChosenIndex = Matches[Scroll + Clicked];
-            return TRUE;
+            CopyMem (ChosenTarget, &Index.Entries[Matches[Scroll + Clicked]].Target, sizeof (GUI_SEARCH_TARGET));
+            Result = TRUE;
+            break;
           }
         }
       } else if (Event.Type == GuiInputEnter) {
         if (MatchCount > 0) {
-          *ChosenIndex = Matches[Sel];
-          return TRUE;
+          CopyMem (ChosenTarget, &Index.Entries[Matches[Sel]].Target, sizeof (GUI_SEARCH_TARGET));
+          Result = TRUE;
+          break;
         }
       } else if ((Event.Type == GuiInputEsc) || (Event.Type == GuiInputMouseRightClick)) {
-        return FALSE;
+        break;
       }
     }
   }
+
+  FreePool (Matches);
+  FreeSearchIndex (&Index);
+  return Result;
 }
 
 STATIC
@@ -3491,6 +4491,83 @@ GuiRenderForm (
     }
   }
 
+  //
+  // Drive active global-search auto-navigation without flashing intermediate forms.
+  //
+  if (mPendingNav.Active) {
+    BOOLEAN  StuckOnSameForm = FALSE;
+
+    if (mPendingNav.HasLastForm &&
+        (mPendingNav.LastFormId == FormData->FormId) &&
+        (CompareGuid (&mPendingNav.LastFormSetGuid, &FormData->FormSetGuid) ||
+         ((IsZeroGuid (&mPendingNav.LastFormSetGuid) || IsZeroGuid (&FormData->FormSetGuid)) &&
+          (mPendingNav.LastHiiHandle == FormData->HiiHandle))))
+    {
+      StuckOnSameForm = TRUE;
+    }
+
+    if ((mPendingNav.StepBudget == 0) || StuckOnSameForm) {
+      ClearPendingNav ();
+    } else {
+      CopyGuid (&mPendingNav.LastFormSetGuid, &FormData->FormSetGuid);
+      mPendingNav.LastHiiHandle = FormData->HiiHandle;
+      mPendingNav.LastFormId    = FormData->FormId;
+      mPendingNav.HasLastForm   = TRUE;
+      mPendingNav.StepBudget--;
+
+      if ((mPendingNav.ExitCount > 0) && IsRootForm) {
+        mPendingNav.ExitCount = 0;
+      }
+
+      if (mPendingNav.ExitCount > 0) {
+        mPendingNav.ExitCount--;
+        PopBreadcrumb (FormData);
+        if (FormTitle != NULL) {
+          FreePool (FormTitle);
+        }
+        UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
+        return EFI_SUCCESS;
+      }
+
+      if (mPendingNav.NextHop < mPendingNav.HopCount) {
+        FORM_DISPLAY_ENGINE_STATEMENT  *HopStmt = FindHopStatement (
+                                                    FormData,
+                                                    Items,
+                                                    ItemCount,
+                                                    &mPendingNav.Hops[mPendingNav.NextHop]
+                                                    );
+        if (HopStmt != NULL) {
+          mPendingNav.NextHop++;
+          if (FormTitle != NULL) {
+            FreePool (FormTitle);
+          }
+          UserInputData->SelectedStatement = HopStmt;
+          CopyMem (&UserInputData->InputValue, &HopStmt->CurrentValue, sizeof (EFI_HII_VALUE));
+          return EFI_SUCCESS;
+        }
+        ClearPendingNav ();
+      } else {
+        //
+        // Arrived on destination form: highlight target QuestionId if visible.
+        //
+        BOOLEAN  FormMatches = ((mPendingNav.DestFormId == 0) || (FormData->FormId == mPendingNav.DestFormId)) &&
+                               (IsZeroGuid (&mPendingNav.DestFormSetGuid) ||
+                                CompareGuid (&FormData->FormSetGuid, &mPendingNav.DestFormSetGuid));
+        if (FormMatches && (mPendingNav.DestQuestionId != 0)) {
+          for (Idx = 0; Idx < ItemCount; Idx++) {
+            if (IsStatementSelectable (Items[Idx]) &&
+                (GetStatementQuestionId (Items[Idx]) == mPendingNav.DestQuestionId))
+            {
+              Selected = Idx;
+              break;
+            }
+          }
+        }
+        ClearPendingNav ();
+      }
+    }
+  }
+
   MainX          = LAYOUT_PADDING;
   MainY          = LAYOUT_HEADER_H + LAYOUT_PADDING;
   MainW          = ((INTN)mCanvas.Width * LAYOUT_MAIN_SPLIT) / 100 - LAYOUT_PADDING;
@@ -3778,16 +4855,68 @@ GuiRenderForm (
       } else if ((Event.Type == GuiInputSearch) ||
                  ((Event.Type == GuiInputChar) && (Event.Char == L'/')))
       {
-        UINTN  SearchChosen = Selected;
-        if (RunSearchModal (FormData, Items, ItemCount, &SearchChosen)) {
-          if ((SearchChosen < ItemCount) && IsStatementSelectable (Items[SearchChosen])) {
-            Selected = SearchChosen;
-            if (Selected < ScrollOffset) {
-              ScrollOffset = Selected;
+        GUI_SEARCH_TARGET  SearchTarget;
+        if (RunSearchModal (FormData, Items, ItemCount, &SearchTarget)) {
+          if (SearchTarget.IsCurrentForm) {
+            if ((SearchTarget.LocalItemIndex < ItemCount) && IsStatementSelectable (Items[SearchTarget.LocalItemIndex])) {
+              Selected = SearchTarget.LocalItemIndex;
+              if (Selected < ScrollOffset) {
+                ScrollOffset = Selected;
+              }
+              if (Selected >= (ScrollOffset + MaxVisibleRows)) {
+                ScrollOffset = Selected - MaxVisibleRows + 1;
+              }
             }
-            if (Selected >= (ScrollOffset + MaxVisibleRows)) {
-              ScrollOffset = Selected - MaxVisibleRows + 1;
+          } else {
+            ClearPendingNav ();
+            mPendingNav.Active         = TRUE;
+            mPendingNav.ExitCount      = SearchTarget.ExitCount;
+            mPendingNav.HopCount       = (SearchTarget.HopCount <= SEARCH_MAX_HOPS) ? SearchTarget.HopCount : SEARCH_MAX_HOPS;
+            mPendingNav.NextHop        = 0;
+            if (mPendingNav.HopCount > 0) {
+              CopyMem (mPendingNav.Hops, SearchTarget.Hops, mPendingNav.HopCount * sizeof (GUI_SEARCH_HOP));
             }
+            CopyGuid (&mPendingNav.DestFormSetGuid, &SearchTarget.DestFormSetGuid);
+            mPendingNav.DestFormId     = SearchTarget.DestFormId;
+            mPendingNav.DestQuestionId = SearchTarget.DestQuestionId;
+            mPendingNav.StepBudget     = SEARCH_NAV_STEP_BUDGET;
+            CopyGuid (&mPendingNav.LastFormSetGuid, &FormData->FormSetGuid);
+            mPendingNav.LastHiiHandle  = FormData->HiiHandle;
+            mPendingNav.LastFormId     = FormData->FormId;
+            mPendingNav.HasLastForm    = TRUE;
+
+            if ((mPendingNav.ExitCount > 0) && !IsRootForm) {
+              mPendingNav.ExitCount--;
+              mPendingNav.StepBudget--;
+              PopBreadcrumb (FormData);
+              if (FormTitle != NULL) {
+                FreePool (FormTitle);
+              }
+              UserInputData->Action = BROWSER_ACTION_FORM_EXIT;
+              return EFI_SUCCESS;
+            }
+
+            mPendingNav.ExitCount = 0;
+            if (mPendingNav.NextHop < mPendingNav.HopCount) {
+              FORM_DISPLAY_ENGINE_STATEMENT  *HopStmt = FindHopStatement (
+                                                          FormData,
+                                                          Items,
+                                                          ItemCount,
+                                                          &mPendingNav.Hops[mPendingNav.NextHop]
+                                                          );
+              if (HopStmt != NULL) {
+                mPendingNav.NextHop++;
+                mPendingNav.StepBudget--;
+                if (FormTitle != NULL) {
+                  FreePool (FormTitle);
+                }
+                UserInputData->SelectedStatement = HopStmt;
+                CopyMem (&UserInputData->InputValue, &HopStmt->CurrentValue, sizeof (EFI_HII_VALUE));
+                return EFI_SUCCESS;
+              }
+            }
+
+            ClearPendingNav ();
           }
         }
         NeedFullRedraw = TRUE;
@@ -4175,6 +5304,7 @@ GuiExitDisplay (
   VOID
   )
 {
+  ClearPendingNav ();
   mBreadcrumbCount   = 0;
   mFormModified      = FALSE;
   mShowSystemSummary = FALSE;
