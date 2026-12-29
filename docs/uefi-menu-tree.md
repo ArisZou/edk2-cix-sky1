@@ -1163,7 +1163,7 @@ under **System Options** (both hidden when `SystemTableSelect == Device Tree`).
     |     options: Disabled(0), Enabled(1); RESET_REQUIRED
     |-- [numeric] GMAC0 MacAddress (var GmacMacAddr[0],
     |            flags DISPLAY_UINT_HEX | NUMERIC_SIZE_8, min 0, max 0xFFFFFFFFFFFF,
-    |            default from FixedPcdGetBool(PcdGmac0MacAddress); PCD value 0x3A0E03040506)
+    |            default from FixedPcdGet64(PcdGmac0MacAddress); PCD value 0x3A0E03040506)
     |-- [oneof] GMAC1 (var GmacEnable[1], default PcdGmac1Enable = FALSE)
     |     options: Disabled(0), Enabled(1); RESET_REQUIRED
     `-- [numeric] GMAC1 MacAddress (var GmacMacAddr[1], hex size 8, min 0,

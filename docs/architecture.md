@@ -11,7 +11,7 @@
 
 `main` tracks the Adwaita Setup GUI and platform fixes for Orange Pi 6 Plus;
 active driver deblobbing lives on the separate branch
-`feat/deblob-auto-20261216-0144`.
+`feat/deblob-rebased`.
 
 `PACKAGES_PATH` is
 
