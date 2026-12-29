@@ -1,0 +1,38 @@
+## @file
+#  Open-source CIX Sky1 Power Domain DXE driver.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010019
+  BASE_NAME                      = PowerDxe
+  FILE_GUID                      = 7A98E3A1-8EF2-19BB-EE53-4A5F56D0D964
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = PowerDxeEntryPoint
+
+[Sources]
+  PowerDxe.c
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  ArmPlatformPkg/ArmPlatformPkg.dec
+  MdePkg/MdePkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  ArmMtlLib
+  ArmSmcLib
+  DebugLib
+  IoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gCixPowerProtocolGuid          ## PRODUCES
+
+[Depex]
+  TRUE

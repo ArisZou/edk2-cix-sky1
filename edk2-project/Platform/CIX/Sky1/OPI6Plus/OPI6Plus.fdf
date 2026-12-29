@@ -95,14 +95,14 @@ READ_LOCK_STATUS   = TRUE
     # SCMI Driver
     INF Platform/CIX/Sky1/Drivers/ArmScmiDxe/ArmScmiDxe.inf
     # power
-    INF Silicon/CIX/Sky1/Drivers/PowerDxe/PowerDxe.inf
+    INF Platform/CIX/Sky1/Drivers/PowerDxe/PowerDxe.inf
     # clock
-    INF Silicon/CIX/Sky1/Drivers/ClockDxe/ClockDxe.inf
+    INF Platform/CIX/Sky1/Drivers/ClockDxe/ClockDxe.inf
 !endif
     # reset
-    INF Silicon/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
+    INF Platform/CIX/Sky1/Drivers/ResetDxe/ResetDxe.inf
     INF Platform/CIX/Sky1/Drivers/S3SaveStateDxe/S3SaveStateDxe.inf
-    INF Silicon/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
+    INF Platform/CIX/Sky1/Drivers/SocDxe/SocDxe.inf
 !if $(STMM_SUPPORT) == TRUE
     INF Platform/CIX/Sky1/Drivers/MmCommunicationDxe/ArmMmCommunication.inf
 !endif

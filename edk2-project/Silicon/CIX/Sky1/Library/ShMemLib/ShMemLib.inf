@@ -1,0 +1,24 @@
+## @file
+#  Open-source CIX Sky1 ShMemLib implementation.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = ShMemLib
+  FILE_GUID                      = 5A4C571B-31FE-9EAA-7879-31C2255B9288
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = ShMemLib
+
+[Sources]
+  ShMemLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  BaseLib
