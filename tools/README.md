@@ -1,4 +1,4 @@
-# Modular UEFI Setup GUI & Dev Loop (`tools/ui`)
+# Modular UEFI Setup GUI & Dev Loop (`tools`)
 
 This directory provides a desktop iteration workflow for the zero-patch `DisplayEngineDxe` replacement in `edk2-project/MdeModulePkg/Universal/DisplayEngineDxe/` (plus companion drop-in overrides for `UiApp`, `BootManagerUiLib`, and `BootMaintenanceManagerUiLib`).
 
@@ -23,14 +23,14 @@ This directory provides a desktop iteration workflow for the zero-patch `Display
 
 ```bash
 # 1. Regenerate Theme.h and FontAtlas.h from theme.yaml
-python3 tools/ui/build_theme.py
+python3 tools/build_theme.py
 
 # 2. Fast static PIL layout preview (/tmp/uefi-preview.png)
-python3 tools/ui/preview.py
+python3 tools/preview.py
 
 # 3. Compile & boot interactive 1080p Setup in QEMU
 #    (--reset-vars recreates persistent variables and boot entries)
-./tools/ui/run-qemu.sh
+./tools/run-qemu.sh
 
 # 4. Build full Orange Pi 6 Plus 8 MiB SPI image & flash headlessly over SSH
 ./build.sh opi6plus

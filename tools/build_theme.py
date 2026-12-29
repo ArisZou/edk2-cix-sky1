@@ -37,7 +37,7 @@ def generate_theme_h(cfg):
     l = cfg["layout"]
     lines = [
         "/** @file",
-        "  AUTO-GENERATED from tools/ui/theme.yaml — edit theme.yaml and run build_theme.py.",
+        "  AUTO-GENERATED from tools/theme.yaml — edit theme.yaml and run build_theme.py.",
         "**/",
         "",
         "#ifndef GUI_THEME_H_",
@@ -122,7 +122,7 @@ def generate_font_atlas(cfg):
 
     lines = [
         "/** @file",
-        "  AUTO-GENERATED anti-aliased TTF font atlas from tools/ui/theme.yaml.",
+        "  AUTO-GENERATED anti-aliased TTF font atlas from tools/theme.yaml.",
         "**/",
         "",
         "#ifndef GUI_FONT_ATLAS_H_",

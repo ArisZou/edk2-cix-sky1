@@ -19,8 +19,8 @@ for arg in "$@"; do
   esac
 done
 
-# 1. Regenerate Theme.h + FontAtlas.h from tools/ui/theme.yaml
-python3 "$ROOT/tools/ui/build_theme.py"
+# 1. Regenerate Theme.h + FontAtlas.h from tools/theme.yaml
+python3 "$ROOT/tools/build_theme.py"
 
 # 2. Generate Build/ArmVirtUiTest.{dsc,fdf,FvMain.fdf.inc} without NetworkPkg
 #    (recreated unconditionally so a wiped Build/ directory works cleanly)
@@ -67,7 +67,7 @@ fvmain = replace_once(
     fvmain,
     "  INF MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf\n",
     "  INF MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf\n"
-    "  INF tools/ui/MockSky1/MockSky1Dxe.inf\n",
+    "  INF tools/MockSky1/MockSky1Dxe.inf\n",
 )
 # Real SetupManagerDxe from edk2-project (resolved through PACKAGES_PATH)
 fvmain = replace_once(
@@ -120,8 +120,8 @@ dsc = replace_once(
     dsc,
     "[LibraryClasses.common]\n",
     "[LibraryClasses.common]\n"
-    "  CsuPmIpcLib|tools/ui/MockSky1/MockCsuPmIpcLib.inf\n"
-    "  CpuInfoLib|tools/ui/MockSky1/MockCpuInfoLib.inf\n",
+    "  CsuPmIpcLib|tools/MockSky1/MockCsuPmIpcLib.inf\n"
+    "  CpuInfoLib|tools/MockSky1/MockCpuInfoLib.inf\n",
 )
 # Real SetupManagerDxe + QEMU-only Sky1 mock
 dsc = replace_once(
@@ -129,7 +129,7 @@ dsc = replace_once(
     "  MdeModulePkg/Universal/SetupBrowserDxe/SetupBrowserDxe.inf\n",
     "  MdeModulePkg/Universal/SetupBrowserDxe/SetupBrowserDxe.inf\n"
     "  Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerDxe.inf\n"
-    "  tools/ui/MockSky1/MockSky1Dxe.inf\n",
+    "  tools/MockSky1/MockSky1Dxe.inf\n",
 )
 # Match OPI6Plus BuildOptions (x4 RP0 slot labels/options in PcieConfig.hfr)
 dsc = replace_once(
