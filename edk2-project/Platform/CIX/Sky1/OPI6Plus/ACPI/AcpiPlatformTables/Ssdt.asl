@@ -2708,7 +2708,7 @@ DefinitionBlock ("", "SSDT", 2, "CIXTEK", "SKY1EDK2", 0x00000001)
                     LDTY = MFDY
                 }
                 FSTP [One] = LDTY
-                FSTP [0x02] = 0xFFFFFFFF
+                FSTP [0x02] = \_SB.EC0.GFRP ()
                 Return (FSTP)
             }
         }
