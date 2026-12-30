@@ -18,18 +18,13 @@
 
 [Packages]
   MdePkg/MdePkg.dec
-  MdeModulePkg/MdeModulePkg.dec
-  EmbeddedPkg/EmbeddedPkg.dec
   Platform/CIX/Sky1/Sky1.dec
 
 [LibraryClasses]
-  BaseLib
-  BaseMemoryLib
   DebugLib
   MemoryAllocationLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
-  UefiLib
   UefiRuntimeServicesTableLib
 
 [Protocols]

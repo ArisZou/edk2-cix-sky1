@@ -12,13 +12,10 @@
 **/
 
 #include <Uefi.h>
-#include <Library/BaseLib.h>
-#include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
-#include <Library/UefiLib.h>
 
 #include <PlatformSetupVar.h>
 #include <Protocol/CixFwUpdateProtocol.h>
@@ -108,6 +105,10 @@ STATIC_ASSERT (sizeof (MEM_CONFIG_BLOCK_TABLE_ENTRY) == 4, "MEM_CONFIG_BLOCK_TAB
 STATIC_ASSERT (sizeof (MEM_CONFIG_BLOCK_HEADER) == 0x10, "MEM_CONFIG_BLOCK_HEADER size mismatch");
 STATIC_ASSERT (sizeof (MEM_CONFIG_BIOS_SETUP) == 0x2D, "MEM_CONFIG_BIOS_SETUP size mismatch");
 
+#define MEM_CONFIG_BIOS_SETUP_MIN_SIZE  (OFFSET_OF (MEM_CONFIG_BIOS_SETUP, IEcc) + sizeof (((MEM_CONFIG_BIOS_SETUP *)0)->IEcc))
+
+STATIC_ASSERT (MEM_CONFIG_BIOS_SETUP_MIN_SIZE == 0x2C, "MEM_CONFIG_BIOS_SETUP_MIN_SIZE mismatch");
+
 STATIC EFI_EVENT  mSetupSaveEvent = NULL;
 
 /**
@@ -151,7 +152,7 @@ GetMemConfigBiosBlockAndUpdate (
   MEM_CONFIG_BLOCK_TABLE_ENTRY  *Table;
   UINT32                        TableOffset;
   UINT32                        TableEnd;
-  UINT8                         Idx;
+  UINT32                        Idx;
   UINT8                         Sum;
   UINT32                        BlockOffset;
   MEM_CONFIG_BIOS_SETUP         *Bset;
@@ -202,7 +203,7 @@ GetMemConfigBiosBlockAndUpdate (
 
     BlockOffset = MEM_QUICK_CONFIG_SIZE + (UINT32)Table[Idx].Offset;
     if ((BlockOffset > MEM_CONF_FLASH_SIZE) ||
-        ((MEM_CONF_FLASH_SIZE - BlockOffset) < sizeof (MEM_CONFIG_BIOS_SETUP)))
+        ((MEM_CONF_FLASH_SIZE - BlockOffset) < MEM_CONFIG_BIOS_SETUP_MIN_SIZE))
     {
       DEBUG ((DEBUG_ERROR, "Error: BSET block offset 0x%x out of bounds!\n", BlockOffset));
       return EFI_NOT_FOUND;
@@ -214,7 +215,7 @@ GetMemConfigBiosBlockAndUpdate (
       return EFI_NOT_FOUND;
     }
 
-    if ((Bset->Header.BlockSize < sizeof (MEM_CONFIG_BIOS_SETUP)) ||
+    if ((Bset->Header.BlockSize < MEM_CONFIG_BIOS_SETUP_MIN_SIZE) ||
         (Bset->Header.BlockSize > (MEM_CONF_FLASH_SIZE - BlockOffset)))
     {
       DEBUG ((DEBUG_ERROR, "Error: BSET block size %u out of bounds!\n", Bset->Header.BlockSize));
@@ -298,9 +299,10 @@ MemConfigUpdateCallback (
 
   DEBUG ((DEBUG_INFO, "%a\n", __func__));
 
-  SetupVar   = NULL;
-  MemConfBuf = NULL;
-  VarSize    = 0;
+  SetupVar            = NULL;
+  MemConfBuf          = NULL;
+  FlashUpdateProtocol = NULL;
+  VarSize             = 0;
 
   Status = gRT->GetVariable (
                   PLATFORM_SETUP_VAR_NAME,
@@ -309,19 +311,28 @@ MemConfigUpdateCallback (
                   &VarSize,
                   NULL
                   );
-  DEBUG ((DEBUG_ERROR, "[%a][%d]: GetVariable size Status=%r VarSize=%lu\n", __func__, __LINE__, Status, (UINT64)VarSize));
   if (Status != EFI_BUFFER_TOO_SMALL) {
+    DEBUG ((DEBUG_ERROR, "[%a][%d]: GetVariable size Status=%r VarSize=%lu\n", __func__, __LINE__, Status, (UINT64)VarSize));
     return;
   }
 
-  if (VarSize < sizeof (PLATFORM_SETUP_DATA)) {
-    DEBUG ((DEBUG_ERROR, "[%a][%d]: PlatformSetupVar too small (%lu < %lu)\n", __func__, __LINE__, (UINT64)VarSize, (UINT64)sizeof (PLATFORM_SETUP_DATA)));
+  DEBUG ((DEBUG_INFO, "[%a][%d]: GetVariable size Status=%r VarSize=%lu\n", __func__, __LINE__, Status, (UINT64)VarSize));
+
+  if (VarSize < (OFFSET_OF (PLATFORM_SETUP_DATA, MemRdDbi) + sizeof (SetupVar->MemRdDbi))) {
+    DEBUG ((
+      DEBUG_ERROR,
+      "[%a][%d]: PlatformSetupVar too small (%lu < %lu)\n",
+      __func__,
+      __LINE__,
+      (UINT64)VarSize,
+      (UINT64)(OFFSET_OF (PLATFORM_SETUP_DATA, MemRdDbi) + sizeof (SetupVar->MemRdDbi))
+      ));
     return;
   }
 
-  SetupVar = AllocatePool (VarSize);
+  SetupVar = AllocateZeroPool (VarSize);
   if (SetupVar == NULL) {
-    DEBUG ((DEBUG_ERROR, "[%a][%d]: AllocatePool for SetupVar failed\n", __func__, __LINE__));
+    DEBUG ((DEBUG_ERROR, "[%a][%d]: AllocateZeroPool for SetupVar failed\n", __func__, __LINE__));
     return;
   }
 
@@ -337,9 +348,9 @@ MemConfigUpdateCallback (
     goto Exit;
   }
 
-  MemConfBuf = AllocatePool (MEM_CONF_FLASH_SIZE);
+  MemConfBuf = AllocateZeroPool (MEM_CONF_FLASH_SIZE);
   if (MemConfBuf == NULL) {
-    DEBUG ((DEBUG_ERROR, "[%a][%d]: AllocatePool for MemConfBuf failed\n", __func__, __LINE__));
+    DEBUG ((DEBUG_ERROR, "[%a][%d]: AllocateZeroPool for MemConfBuf failed\n", __func__, __LINE__));
     goto Exit;
   }
 
@@ -348,7 +359,7 @@ MemConfigUpdateCallback (
                   NULL,
                   (VOID **)&FlashUpdateProtocol
                   );
-  if (EFI_ERROR (Status)) {
+  if (EFI_ERROR (Status) || (FlashUpdateProtocol == NULL) || (FlashUpdateProtocol->FirmwareRawEntryUpdate == NULL)) {
     DEBUG ((DEBUG_ERROR, "[%a][%d]: LocateProtocol gCixFirmwareUpdateProtocolGuid failed: %r\n", __func__, __LINE__, Status));
     goto Exit;
   }
@@ -360,8 +371,8 @@ MemConfigUpdateCallback (
                                  ENTRY_READ,
                                  NULL
                                  );
-  if (FwRet != FIRMWARE_RET_SUCCESS) {
-    DEBUG ((DEBUG_ERROR, "[%a][%d]: FirmwareRawEntryUpdate Read failed: %u\n", __func__, __LINE__, FwRet));
+  if ((FwRet & 0xFFU) != FIRMWARE_RET_SUCCESS) {
+    DEBUG ((DEBUG_ERROR, "[%a][%d]: FirmwareRawEntryUpdate Read failed: 0x%04x\n", __func__, __LINE__, FwRet));
     goto Exit;
   }
 
@@ -382,8 +393,8 @@ MemConfigUpdateCallback (
                                    ENTRY_WRITE,
                                    NULL
                                    );
-    if (FwRet != FIRMWARE_RET_SUCCESS) {
-      DEBUG ((DEBUG_ERROR, "[%a][%d]: FirmwareRawEntryUpdate Write failed: %u\n", __func__, __LINE__, FwRet));
+    if ((FwRet & 0xFFU) != FIRMWARE_RET_SUCCESS) {
+      DEBUG ((DEBUG_ERROR, "[%a][%d]: FirmwareRawEntryUpdate Write failed: 0x%04x\n", __func__, __LINE__, FwRet));
     }
   }
 
