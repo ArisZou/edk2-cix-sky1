@@ -1,0 +1,54 @@
+## @file
+#  Open-source CIX Sky1 USB Type-C / DisplayPort Combo PHY DXE driver.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = TypecPhyDxe
+  FILE_GUID                      = 82A80854-4DEF-0548-E746-8BC8763CE13F
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = TypecPhyDxeEntryPoint
+
+[Sources]
+  TypecPhyDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  HwHarvestLib
+  IoLib
+  MemoryAllocationLib
+  PcdLib
+  ShMemLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[FixedPcd]
+  gCixTokenSpaceGuid.PcdTypecDrdPhyBaseAddress
+  gCixTokenSpaceGuid.PcdTypec0PhyBaseAddress
+  gCixTokenSpaceGuid.PcdTypec1PhyBaseAddress
+  gCixTokenSpaceGuid.PcdTypec2PhyBaseAddress
+
+[Protocols]
+  gCixTypecPhyProtocolGuid                      ## PRODUCES
+  gCixClockProtocolGuid                         ## CONSUMES
+  gCixResetProtocolGuid                         ## CONSUMES
+  gCixConfigParamsManageProtocolGuid            ## CONSUMES
+  gCixPlatformConfigParamsManageProtocolGuid    ## CONSUMES
+
+[Depex]
+  gCixClockProtocolGuid AND
+  gCixResetProtocolGuid AND
+  gCixConfigParamsManageProtocolGuid AND
+  gCixPlatformConfigParamsManageProtocolGuid
