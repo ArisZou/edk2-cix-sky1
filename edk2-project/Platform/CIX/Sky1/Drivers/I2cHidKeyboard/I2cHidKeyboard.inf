@@ -1,0 +1,43 @@
+## @file
+#  I2C HID Keyboard UEFI Driver INF
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = I2cHidKeyboard
+  FILE_GUID                      = 20ADBB1E-9298-4b74-A087-FC19A4732805
+  MODULE_TYPE                    = UEFI_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = I2cHidKeyboardEntry
+
+[Sources]
+  I2cHidKeyboard.h
+  I2cHidKeyboard.c
+  KeyMap.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiLib
+  DebugLib
+  BaseHidParseReportLib
+  MemoryAllocationLib
+  BaseLib
+  BaseMemoryLib
+
+[Protocols]
+  gCixHidDeviceProtocolGuid                     ## TO_START
+  gEfiSimpleTextInProtocolGuid                  ## BY_START
+  gEfiSimpleTextInputExProtocolGuid             ## BY_START
+
+[Depex]
+  TRUE
