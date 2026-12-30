@@ -1,0 +1,37 @@
+## @file
+#  Open-source CIX Sky1 USB Host shared library.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = Sky1UsbLib
+  FILE_GUID                      = 4E2B8C91-5A3D-4F72-9B18-7C4E6A2D9105
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = Sky1UsbLib|DXE_DRIVER
+
+[Sources]
+  Sky1UsbLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  Platform/CIX/Sky1/Sky1.dec
+  Silicon/CIX/Sky1/CixPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  IoLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gCixClockProtocolGuid
+  gCixResetProtocolGuid
+  gCixConfigParamsManageProtocolGuid
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -I$(WORKSPACE)/edk2-project/Platform/CIX/Sky1/Include
