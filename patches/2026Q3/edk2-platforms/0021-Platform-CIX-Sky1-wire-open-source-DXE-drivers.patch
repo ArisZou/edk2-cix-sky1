@@ -29,7 +29,17 @@ index c4c7c18..04d559d 100644
  !endif
  !if $(SECURE_BOOT_ENABLE) == TRUE
    MdeModulePkg/Universal/SecurityStubDxe/SecurityStubDxe.inf {
-@@ -902,7 +902,7 @@
+@@ -895,14 +895,14 @@
+   MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
+   MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf
+   MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf
+-  Silicon/CIX/Sky1/Drivers/UsbCHostDxe/UsbCHostDxe.inf
+-  Silicon/CIX/Sky1/Drivers/Usb32HostDxe/Usb32HostDxe.inf
+-  Silicon/CIX/Sky1/Drivers/Usb20HostDxe/Usb20HostDxe.inf
++  Platform/CIX/Sky1/Drivers/UsbCHostDxe/UsbCHostDxe.inf
++  Platform/CIX/Sky1/Drivers/Usb32HostDxe/Usb32HostDxe.inf
++  Platform/CIX/Sky1/Drivers/Usb20HostDxe/Usb20HostDxe.inf
+ !endif
  
    # GMAC
  !if $(SOC_GMAC_ENABLE) == TRUE
@@ -122,6 +132,19 @@ index c3fe7cb..23c4b98 100644
  
  !if $(SOC_CDNSP_ENABLE) == TRUE || $(SOC_CDNSP_HOST_ENABLE) == TRUE
    INF Silicon/CIX/Sky1/Drivers/TypecPhyDxe/TypecPhyDxe.inf
+@@ -76,9 +76,9 @@
+   INF MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
+   INF MdeModulePkg/Bus/Usb/UsbKbDxe/UsbKbDxe.inf
+   INF MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf
+-  INF Silicon/CIX/Sky1/Drivers/UsbCHostDxe/UsbCHostDxe.inf
+-  INF Silicon/CIX/Sky1/Drivers/Usb32HostDxe/Usb32HostDxe.inf
+-  INF Silicon/CIX/Sky1/Drivers/Usb20HostDxe/Usb20HostDxe.inf
++  INF Platform/CIX/Sky1/Drivers/UsbCHostDxe/UsbCHostDxe.inf
++  INF Platform/CIX/Sky1/Drivers/Usb32HostDxe/Usb32HostDxe.inf
++  INF Platform/CIX/Sky1/Drivers/Usb20HostDxe/Usb20HostDxe.inf
+ !endif
+ 
+ !if $(STMM_SUPPORT) == TRUE
 @@ -107,7 +107,7 @@
    }
  !endif

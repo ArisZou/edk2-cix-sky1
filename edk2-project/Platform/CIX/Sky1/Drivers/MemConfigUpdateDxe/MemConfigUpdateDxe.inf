@@ -18,6 +18,7 @@
 
 [Packages]
   MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
   Platform/CIX/Sky1/Sky1.dec
 
 [LibraryClasses]
