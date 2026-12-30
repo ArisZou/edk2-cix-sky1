@@ -1,5 +1,5 @@
 ## @file
-#  PCIe Initialization DXE Driver for CIX Sky1 SoC.
+#  Cadence PCIe Initialization DXE Driver for CIX Sky1 SoC.
 #
 #  Copyright 2024 Cix Technology Group Co., Ltd. All Rights Reserved.
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -11,16 +11,19 @@
   FILE_GUID                      = 805337AD-1C86-49e5-B8FC-4147A2076562
   MODULE_TYPE                    = DXE_DRIVER
   VERSION_STRING                 = 1.0
-  ENTRY_POINT                    = PcieInitDxeEntryPoint
+  ENTRY_POINT                    = PcieInitDxeEntry
 
 [Sources]
   PcieInitDxe.c
+  PcieInitLib.c
+  PcieInitDxe.h
+  PciePhyConfig.h
 
 [Packages]
-  MdePkg/MdePkg.dec
-  MdeModulePkg/MdeModulePkg.dec
   ArmPkg/ArmPkg.dec
   ArmPlatformPkg/ArmPlatformPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  MdePkg/MdePkg.dec
   Silicon/CIX/Sky1/CixPkg.dec
 
 [LibraryClasses]
@@ -32,34 +35,18 @@
   DebugLib
   ArmLib
   TimerLib
-  PcdLib
   IoLib
+  PlatformPcieLib
   PciSegmentLib
+  GpioLib
+  HwHarvestLib
   PostCodeLib
 
-[Pcd]
-  gCixTokenSpaceGuid.PcdPcieRootPort0Enable
-  gCixTokenSpaceGuid.PcdPcieRootPort1Enable
-  gCixTokenSpaceGuid.PcdPcieRootPort2Enable
-  gCixTokenSpaceGuid.PcdPcieRootPort3Enable
-  gCixTokenSpaceGuid.PcdPcieRootPort4Enable
-  gCixTokenSpaceGuid.PcdPcieRootPort0LaneNum
-  gCixTokenSpaceGuid.PcdPcieRootPort1LaneNum
-  gCixTokenSpaceGuid.PcdPcieRootPort2LaneNum
-  gCixTokenSpaceGuid.PcdPcieRootPort3LaneNum
-  gCixTokenSpaceGuid.PcdPcieRootPort4LaneNum
-  gCixTokenSpaceGuid.PcdPcieRootPort0SpeedGen
-  gCixTokenSpaceGuid.PcdPcieRootPort1SpeedGen
-  gCixTokenSpaceGuid.PcdPcieRootPort2SpeedGen
-  gCixTokenSpaceGuid.PcdPcieRootPort3SpeedGen
-  gCixTokenSpaceGuid.PcdPcieRootPort4SpeedGen
-
 [Protocols]
-  gCixResetProtocolGuid
+  gCixConfigParamsManageProtocolGuid
   gCixClockProtocolGuid
   gCixPowerProtocolGuid
+  gCixResetProtocolGuid
 
 [Depex]
-  gCixResetProtocolGuid AND
-  gCixClockProtocolGuid AND
-  gCixPowerProtocolGuid
+  gEfiPcdProtocolGuid
