@@ -162,6 +162,10 @@ READ_LOCK_STATUS   = TRUE
   FILE FREEFORM  = 8943387b-c4ad-3199-42a9-dabc5b411615 { # gPkcs7CertDataGuid
       SECTION RAW = Platform/CIX/Sky1/Bin/ntroot.cer //root pubkey
   }
+  # Factory PMCF of this board, for "Reset PMCF" in Setup (SetupManagerDxe)
+  FILE FREEFORM  = 64be59e4-9126-4dfe-a98c-e2be4439bae1 {
+      SECTION RAW = Platform/CIX/Sky1/OPI6Plus/Firmwares/csu_pm_config.bin
+  }
 !if $(SMBIOS_ENABLE) == TRUE
   INF Platform/CIX/Sky1/OPI6Plus/PlatformSmbios/PlatformSmbios.inf
 !endif

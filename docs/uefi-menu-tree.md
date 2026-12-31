@@ -1302,7 +1302,7 @@ under **System Options** (both hidden when `SystemTableSelect == Device Tree`).
     |-- [action] ">>> APPLY PMCF TO SPI FLASH (0x3FC000) <<<"
     |            (flags INTERACTIVE, key QUESTION_PMCF_APPLY_SPI = 0x1850;
     |             callback patching csu_pm_config.bin with CRC + readback verify)
-    `-- [action] ">>> RESET PMCF TO FACTORY ORANGE PI STOCK <<<"
+    `-- [action] ">>> RESET PMCF TO FACTORY STATE <<<"
                  (flags INTERACTIVE, key QUESTION_PMCF_RESET_SPI = 0x1851;
                   callback restores factory csu_pm_config.bin)
 ```

@@ -76,6 +76,15 @@ fvmain = replace_once(
     "  INF MdeModulePkg/Universal/SetupBrowserDxe/SetupBrowserDxe.inf\n"
     "  INF Platform/CIX/Sky1/Drivers/SetupManagerDxe/SetupManagerDxe.inf\n",
 )
+# Factory PMCF for "Reset PMCF", as in OPI6Plus.fdf
+fvmain = replace_once(
+    fvmain,
+    "  INF tools/MockSky1/MockSky1Dxe.inf\n",
+    "  INF tools/MockSky1/MockSky1Dxe.inf\n"
+    "  FILE FREEFORM = 64be59e4-9126-4dfe-a98c-e2be4439bae1 {\n"
+    "    SECTION RAW = vendor/orangepi/opi6plus/csu_pm_config.bin\n"
+    "  }\n",
+)
 write_if_changed(build / "ArmVirtUiTestFvMain.fdf.inc", fvmain)
 
 fdf = (root / "edk2/ArmVirtPkg/ArmVirtQemu.fdf").read_text()
