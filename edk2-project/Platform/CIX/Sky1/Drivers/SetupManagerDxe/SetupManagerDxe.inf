@@ -64,6 +64,7 @@
   UefiRuntimeServicesTableLib
   UefiDriverEntryPoint
   CsuPmIpcLib
+  DxeServicesLib
 
 [Guids]
   gCixNorFlashDevicePathGuid

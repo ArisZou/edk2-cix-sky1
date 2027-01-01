@@ -13,6 +13,7 @@
 #include <Protocol/HiiPopup.h>
 #include <Protocol/EcPlatformProtocol.h>
 #include <Library/HiiLib.h>
+#include <Library/DxeServicesLib.h>
 
 #define PMCF_FLASH_OFFSET  0x3FC000ULL
 #define PMCF_FLASH_SIZE    4096
@@ -43,6 +44,15 @@
 #define PMCF_WDT_MAX_SEC          60U
 
 STATIC EFI_GUID  mPmConfigVarGuid = PM_CONFIG_VAR_GUID;
+
+//
+// Firmware file with the factory csu_pm_config.bin of the board, added by the
+// board .fdf.  Boards without it (other flash layout, no vendor file) cannot
+// reset the PMCF from Setup.
+//
+STATIC EFI_GUID  mPmConfigStockFileGuid = {
+  0x64be59e4, 0x9126, 0x4dfe, { 0xa9, 0x8c, 0xe2, 0xbe, 0x44, 0x39, 0xba, 0xe1 }
+};
 
 STATIC VOID
 WriteU32 (
@@ -109,6 +119,37 @@ ComputePmcfChecksum (
   if (OutCrc2 != NULL) {
     *OutCrc2 = Ckb;
   }
+}
+
+/**
+  Check the header and both checksums of a PMCF block.
+**/
+STATIC BOOLEAN
+IsPmcfValid (
+  IN CONST UINT8  *Buf
+  )
+{
+  UINT32  Length;
+  UINT32  Offset;
+  UINT32  Cka;
+  UINT32  Ckb;
+
+  Length = ReadU32 (Buf, 8);
+  if ((ReadU32 (Buf, 12) != PMCF_SIGNATURE) || (Length < PMCF_V30_LEN) || (Length > PMCF_FLASH_SIZE) || ((Length & 3U) != 0)) {
+    return FALSE;
+  }
+
+  Cka = 0;
+  Ckb = 0;
+  for (Offset = 0; Offset < Length; Offset += 4) {
+    if ((Offset != 16) && (Offset != 20)) {
+      Cka += ReadU32 (Buf, Offset);
+    }
+
+    Ckb += Cka;
+  }
+
+  return (BOOLEAN)((ReadU32 (Buf, 16) == Cka) && (ReadU32 (Buf, 20) == Ckb));
 }
 
 STATIC UINT16
@@ -256,6 +297,38 @@ WriteAndVerifyPmcf (
 
   FreePool (Verify);
   return Status;
+}
+
+/**
+  Get the factory PMCF block of this board and check it.
+
+  @param[out] Buf  PMCF_FLASH_SIZE bytes.
+**/
+STATIC EFI_STATUS
+GetStockPmcf (
+  OUT UINT8  *Buf
+  )
+{
+  EFI_STATUS  Status;
+  VOID        *Stock;
+  UINTN       Size;
+
+  Stock  = NULL;
+  Size   = 0;
+  Status = GetSectionFromAnyFv (&mPmConfigStockFileGuid, EFI_SECTION_RAW, 0, &Stock, &Size);
+  if (EFI_ERROR (Status)) {
+    return EFI_NOT_FOUND;
+  }
+
+  if (Size != PMCF_FLASH_SIZE) {
+    FreePool (Stock);
+    return EFI_VOLUME_CORRUPTED;
+  }
+
+  CopyMem (Buf, Stock, PMCF_FLASH_SIZE);
+  FreePool (Stock);
+
+  return IsPmcfValid (Buf) ? EFI_SUCCESS : EFI_VOLUME_CORRUPTED;
 }
 
 EFI_STATUS
@@ -447,8 +520,6 @@ PmConfigResetStockSpi (
   EFI_DISK_IO_PROTOCOL  *DiskIo;
   UINT32                MediaId;
   UINT8                 *Buf;
-  UINT32                Crc1;
-  UINT32                Crc2;
 
   if (!ConfirmPmcfFlashWrite (HiiHandle)) {
     return EFI_ABORTED;
@@ -465,28 +536,11 @@ PmConfigResetStockSpi (
     return EFI_OUT_OF_RESOURCES;
   }
 
-  SetMem (Buf, PMCF_FLASH_SIZE, 0xFF);
-  WriteU32 (Buf, 0x000, 0x00000003U);
-  WriteU32 (Buf, 0x004, 0x0790D625U);
-  WriteU32 (Buf, 0x008, PMCF_V30_LEN);
-  WriteU32 (Buf, 0x00C, PMCF_SIGNATURE);
-  WriteU32 (Buf, 0xCF8, 0x3AFFFFFFU);
-  WriteU32 (Buf, 0xCFC, 0x005B7418U);
-  WriteU32 (Buf, 0xD00, 0xFF000384U);
-  WriteU32 (Buf, 0xD08, 0x04FFFFFFU);
-  WriteU32 (Buf, 0xD0C, 0x01000000U);
-  WriteU32 (Buf, 0xD10, 0x01000000U);
-  WriteU32 (Buf, 0xD14, 0x01000000U);
-  WriteU32 (Buf, 0xD18, 0x01000000U);
-  WriteU32 (Buf, 0xD1C, 0xFF000000U);
-  WriteU32 (Buf, 0xD44, 0x80FFFFFFU);
-  WriteU32 (Buf, 0xD48, 0xFF009896U);
-
-  ComputePmcfChecksum (Buf, PMCF_V30_LEN, &Crc1, &Crc2);
-  if ((Crc1 != 0x10303E08U) || (Crc2 != 0x029C4586U)) {
+  Status = GetStockPmcf (Buf);
+  if (EFI_ERROR (Status)) {
     FreePool (Buf);
-    ShowPmPopup (HiiHandle, STRING_TOKEN (STR_PMCF_ERR_HDR));
-    return EFI_CRC_ERROR;
+    ShowPmPopup (HiiHandle, (Status == EFI_NOT_FOUND) ? STRING_TOKEN (STR_PMCF_ERR_NO_STOCK) : STRING_TOKEN (STR_PMCF_ERR_HDR));
+    return Status;
   }
 
   Status = WriteAndVerifyPmcf (DiskIo, MediaId, Buf);
