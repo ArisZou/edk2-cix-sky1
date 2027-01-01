@@ -19,6 +19,7 @@
 #define PMCF_FLASH_SIZE    4096
 #define PMCF_SIGNATURE     0x46434D50U  // 'PMCF'
 #define PMCF_V30_LEN       0xDC0U
+#define PMCF_WRITE_TRIES   3
 
 // Verified exact byte offsets in Orange Pi 6 Plus PMCF v3.0
 #define OFF_THERMAL_TRIP_SOC   0x076
@@ -53,6 +54,13 @@ STATIC EFI_GUID  mPmConfigVarGuid = PM_CONFIG_VAR_GUID;
 STATIC EFI_GUID  mPmConfigStockFileGuid = {
   0x64be59e4, 0x9126, 0x4dfe, { 0xa9, 0x8c, 0xe2, 0xbe, 0x44, 0x39, 0xba, 0xe1 }
 };
+
+//
+// The last block known to be good on the flash.  When a write leaves the block
+// damaged, the next try has nothing else to start from or to go back to.
+//
+STATIC UINT8    mLastGoodPmcf[PMCF_FLASH_SIZE];
+STATIC BOOLEAN  mHaveLastGoodPmcf = FALSE;
 
 STATIC VOID
 WriteU32 (
@@ -272,31 +280,104 @@ LocateNorFlashDiskIo (
   return EFI_NOT_FOUND;
 }
 
-STATIC EFI_STATUS
+/**
+  Tell whether the PMCF block on the flash is exactly this one.
+**/
+STATIC BOOLEAN
+PmcfOnFlashIs (
+  IN  EFI_DISK_IO_PROTOCOL  *DiskIo,
+  IN  UINT32                MediaId,
+  IN  CONST UINT8           *Buf,
+  OUT UINT8                 *Verify
+  )
+{
+  if (EFI_ERROR (DiskIo->ReadDisk (DiskIo, MediaId, PMCF_FLASH_OFFSET, PMCF_FLASH_SIZE, Verify))) {
+    return FALSE;
+  }
+
+  return (BOOLEAN)(CompareMem (Buf, Verify, PMCF_FLASH_SIZE) == 0);
+}
+
+STATIC BOOLEAN
 WriteAndVerifyPmcf (
-  IN EFI_DISK_IO_PROTOCOL  *DiskIo,
-  IN UINT32                MediaId,
-  IN CONST UINT8           *Buf
+  IN  EFI_DISK_IO_PROTOCOL  *DiskIo,
+  IN  UINT32                MediaId,
+  IN  CONST UINT8           *Buf,
+  OUT UINT8                 *Verify
+  )
+{
+  if (EFI_ERROR (DiskIo->WriteDisk (DiskIo, MediaId, PMCF_FLASH_OFFSET, PMCF_FLASH_SIZE, (VOID *)Buf))) {
+    return FALSE;
+  }
+
+  return PmcfOnFlashIs (DiskIo, MediaId, Buf, Verify);
+}
+
+/**
+  Replace the PMCF block.  If the new block cannot be written and verified, put
+  the last good one back.
+
+  @param[in]  Buf      A valid block of PMCF_FLASH_SIZE bytes.
+  @param[out] Message  What to tell the user when this fails.
+**/
+STATIC EFI_STATUS
+UpdatePmcf (
+  IN  EFI_DISK_IO_PROTOCOL  *DiskIo,
+  IN  UINT32                MediaId,
+  IN  CONST UINT8           *Buf,
+  OUT EFI_STRING_ID         *Message
   )
 {
   EFI_STATUS  Status;
   UINT8       *Verify;
+  UINTN       Try;
 
-  Verify = AllocatePool (PMCF_FLASH_SIZE);
+  *Message = STRING_TOKEN (STR_PMCF_ERR_SPI);
+  Verify   = AllocatePool (PMCF_FLASH_SIZE);
   if (Verify == NULL) {
     return EFI_OUT_OF_RESOURCES;
   }
 
-  Status = DiskIo->WriteDisk (DiskIo, MediaId, PMCF_FLASH_OFFSET, PMCF_FLASH_SIZE, (VOID *)Buf);
-  if (!EFI_ERROR (Status)) {
-    Status = DiskIo->ReadDisk (DiskIo, MediaId, PMCF_FLASH_OFFSET, PMCF_FLASH_SIZE, Verify);
-    if (!EFI_ERROR (Status) && (CompareMem (Buf, Verify, PMCF_FLASH_SIZE) != 0)) {
-      Status = EFI_DEVICE_ERROR;
+  Status = DiskIo->ReadDisk (DiskIo, MediaId, PMCF_FLASH_OFFSET, PMCF_FLASH_SIZE, Verify);
+  if (EFI_ERROR (Status)) {
+    FreePool (Verify);
+    return Status;
+  }
+
+  if (IsPmcfValid (Verify)) {
+    CopyMem (mLastGoodPmcf, Verify, PMCF_FLASH_SIZE);
+    mHaveLastGoodPmcf = TRUE;
+  }
+
+  for (Try = 0; Try < PMCF_WRITE_TRIES; Try++) {
+    if (WriteAndVerifyPmcf (DiskIo, MediaId, Buf, Verify)) {
+      CopyMem (mLastGoodPmcf, Buf, PMCF_FLASH_SIZE);
+      mHaveLastGoodPmcf = TRUE;
+      FreePool (Verify);
+      return EFI_SUCCESS;
+    }
+  }
+
+  //
+  // Say that nothing changed only when the flash really holds a good block: it
+  // was never touched, or the last good block could be put back.
+  //
+  *Message = STRING_TOKEN (STR_PMCF_ERR_DAMAGED);
+  if (mHaveLastGoodPmcf) {
+    if (PmcfOnFlashIs (DiskIo, MediaId, mLastGoodPmcf, Verify)) {
+      *Message = STRING_TOKEN (STR_PMCF_ERR_WRITE);
+    } else {
+      for (Try = 0; Try < PMCF_WRITE_TRIES; Try++) {
+        if (WriteAndVerifyPmcf (DiskIo, MediaId, mLastGoodPmcf, Verify)) {
+          *Message = STRING_TOKEN (STR_PMCF_ERR_WRITE);
+          break;
+        }
+      }
     }
   }
 
   FreePool (Verify);
-  return Status;
+  return EFI_DEVICE_ERROR;
 }
 
 /**
@@ -378,12 +459,12 @@ PmConfigApplyToSpi (
   UINT32                MediaId;
   UINT8                 *Buf;
   UINT32                Length;
-  UINT32                Sig;
   UINT16                ThermalTripC;
   UINT16                SptFastPowerMw;
   UINT16                SptSlowPowerMw;
   UINT16                SptDieTempC;
   UINT16                WdtTimeoutSec;
+  EFI_STRING_ID         Message;
 
   if (!ConfirmPmcfFlashWrite (HiiHandle)) {
     return EFI_ABORTED;
@@ -417,9 +498,14 @@ PmConfigApplyToSpi (
     return Status;
   }
 
-  Length = ReadU32 (Buf, 8);
-  Sig    = ReadU32 (Buf, 12);
-  if ((Sig != PMCF_SIGNATURE) || (Length < PMCF_V30_LEN) || (Length > PMCF_FLASH_SIZE) || ((Length & 3U) != 0)) {
+  if (!IsPmcfValid (Buf) && mHaveLastGoodPmcf) {
+    //
+    // A failed write has damaged the block.  Never build on that.
+    //
+    CopyMem (Buf, mLastGoodPmcf, PMCF_FLASH_SIZE);
+  }
+
+  if (!IsPmcfValid (Buf)) {
     FreePool (Buf);
     ShowPmPopup (HiiHandle, STRING_TOKEN (STR_PMCF_ERR_HDR));
     return EFI_VOLUME_CORRUPTED;
@@ -498,12 +584,13 @@ PmConfigApplyToSpi (
     WriteU32 (Buf, OFF_WDT_TIMEOUT, PackConfigData (TRUE, (UINT32)WdtTimeoutSec * 1000000U));
   }
 
+  Length = ReadU32 (Buf, 8);
   ComputePmcfChecksum (Buf, Length, NULL, NULL);
-  Status = WriteAndVerifyPmcf (DiskIo, MediaId, Buf);
+  Status = UpdatePmcf (DiskIo, MediaId, Buf, &Message);
   FreePool (Buf);
 
   if (EFI_ERROR (Status)) {
-    ShowPmPopup (HiiHandle, STRING_TOKEN (STR_PMCF_ERR_SPI));
+    ShowPmPopup (HiiHandle, Message);
     return Status;
   }
 
@@ -520,6 +607,7 @@ PmConfigResetStockSpi (
   EFI_DISK_IO_PROTOCOL  *DiskIo;
   UINT32                MediaId;
   UINT8                 *Buf;
+  EFI_STRING_ID         Message;
 
   if (!ConfirmPmcfFlashWrite (HiiHandle)) {
     return EFI_ABORTED;
@@ -543,11 +631,11 @@ PmConfigResetStockSpi (
     return Status;
   }
 
-  Status = WriteAndVerifyPmcf (DiskIo, MediaId, Buf);
+  Status = UpdatePmcf (DiskIo, MediaId, Buf, &Message);
   FreePool (Buf);
 
   if (EFI_ERROR (Status)) {
-    ShowPmPopup (HiiHandle, STRING_TOKEN (STR_PMCF_ERR_SPI));
+    ShowPmPopup (HiiHandle, Message);
     return Status;
   }
 
